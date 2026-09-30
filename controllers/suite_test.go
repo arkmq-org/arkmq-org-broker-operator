@@ -72,14 +72,17 @@ import (
 
 	//+kubebuilder:scaffold:imports
 
+	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/brokerproperties"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/resources/ingresses"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/utils/common"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/utils/selectors"
 	tm "github.com/cert-manager/trust-manager/pkg/apis/trust/v1alpha1"
+	openshifttls "github.com/openshift/controller-runtime-common/pkg/tls"
 	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -144,6 +147,8 @@ var (
 		"../deploy/role_binding.yaml",
 		"../deploy/election_role.yaml",
 		"../deploy/election_role_binding.yaml",
+		"../deploy/ClusterRole_arkmq-org-broker-tls-profile-reader.yaml",
+		"../deploy/ClusterRoleBinding_arkmq-org-broker-tls-profile-reader-binding.yaml",
 		"../deploy/operator.yaml",
 	}
 	managerChannel chan struct{}
@@ -152,8 +157,9 @@ var (
 
 	artemisGvk = schema.GroupVersionKind{Group: "broker", Version: "v1beta1", Kind: "ActiveMQArtemis"}
 
-	isFIPSEnabled                             = false
-	isOpenshift                               = false
+	isFIPSEnabled                  = false
+	isOpenshift                    = false
+	testBrokerTLS                  *brokerproperties.BrokerTLSSpec
 	isGatewayAPIAvailable                     = false
 	isIngressSSLPassthroughEnabled            = false
 	verbose                                   = false
@@ -222,6 +228,15 @@ func setUpEnvTest() {
 		clusterConfigErr := k8sClient.Get(ctx, clusterConfigKey, clusterConfig)
 		if clusterConfigErr == nil {
 			isFIPSEnabled = strings.Contains(clusterConfig.Data["install-config"], "fips: true")
+		}
+	}
+
+	if isOpenshift {
+		tlsProfile, tlsErr := openshifttls.FetchAPIServerTLSProfile(context.Background(), k8sClient)
+		if tlsErr == nil {
+			testBrokerTLS = brokerproperties.TLSProfileToBrokerSpec(&tlsProfile)
+		} else {
+			ctrl.Log.Info("unable to fetch cluster TLS profile for tests", "error", tlsErr)
 		}
 	}
 
@@ -558,7 +573,8 @@ func createControllerManager(watchNamespace string) {
 	}
 
 	if enabledControllers["BrokerCluster"] {
-		brokerV1beta2Reconciler := NewBrokerClusterReconciler(k8Manager, ctrl.Log, isOpenshift, isGatewayAPIAvailable)
+		brokerV1beta2Reconciler := NewBrokerClusterReconciler(k8Manager, ctrl.Log, isOpenshift, isGatewayAPIAvailable).
+			WithBrokerTLS(testBrokerTLS)
 
 		if err = brokerV1beta2Reconciler.SetupWithManager(k8Manager); err != nil {
 			ctrl.Log.Error(err, "unable to create controller", "controller", "BrokerClusterReconciler")
@@ -619,7 +635,7 @@ func createControllerManager(watchNamespace string) {
 			k8Manager.GetScheme(),
 			k8Manager.GetConfig(),
 			ctrl.Log.WithName("BrokerServiceReconciler"),
-		)
+		).WithBrokerTLS(testBrokerTLS)
 
 		err = serviceReconciler.SetupWithManager(k8Manager)
 		Expect(err).ShouldNot(HaveOccurred(), "failed to create service reconciler")
@@ -781,6 +797,15 @@ func installYamlResource(resPath string, setupEnvs map[string]string, namespace 
 	cobj := robj.(client.Object)
 	cobj.SetNamespace(namespace)
 
+	if gkv.Kind == "ClusterRoleBinding" {
+		crbObj := cobj.(*rbacv1.ClusterRoleBinding)
+		for i := range crbObj.Subjects {
+			if crbObj.Subjects[i].Kind == "ServiceAccount" {
+				crbObj.Subjects[i].Namespace = namespace
+			}
+		}
+	}
+
 	if gkv.Kind == "Deployment" {
 		oprObj := cobj.(*appsv1.Deployment)
 		depName = oprObj.Name
@@ -789,7 +814,6 @@ func installYamlResource(resPath string, setupEnvs map[string]string, namespace 
 			ctrl.Log.Info("Using custom operator image", "url", oprImg)
 			oprObj.Spec.Template.Spec.Containers[0].Image = oprImg
 		}
-
 		// update default envs
 		defaultEnvs := []string{
 			"DEFAULT_BROKER_VERSION",
@@ -1120,6 +1144,8 @@ func BeforeEachSpec() {
 		}
 		return
 	}
+
+	common.ResetOperatorCertCache()
 
 	specCount++
 
