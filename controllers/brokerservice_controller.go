@@ -326,13 +326,9 @@ func (reconciler *BrokerServiceInstanceReconciler) processMonitoring() {
 	}
 
 	reconciler.TrackDesired(monitoring.BuildServiceMonitor(monitoring.ScrapeTarget{
-		Owner:           instance,
-		ServiceSelector: map[string]string{selectors.LabelBrokerService: instance.Name},
-		// The operand certificate is issued for the service name and for
-		// *.<svc>-hdls-svc.<ns>.svc.<domain>. The scrape reaches a pod by IP, and
-		// only the wildcard covers a name that is the pod's, so verify against one
-		// of those: every pod presents the same certificate.
-		ServerName:       common.OrdinalFQDNS(instance.Name, instance.Namespace, 0),
+		Owner:            instance,
+		ServiceSelector:  map[string]string{selectors.LabelBrokerService: instance.Name},
+		ServerName:       common.ServiceFQDNS(instance.Name, instance.Namespace),
 		ClientCertSecret: promCertSecret,
 		CA:               caRef,
 		Labels:           monitoring.Labels("broker-service", instance.Name, instance.Name),
@@ -365,11 +361,8 @@ func (reconciler *BrokerServiceInstanceReconciler) processBroker() (err error) {
 	}
 	desired.Spec.PersistenceEnabled = false
 	desired.Spec.Labels = map[string]string{
-		// App-specific recommended labels (name/instance/part-of are set by the Broker labeler).
 		selectors.LabelAppKubernetesComponent: "broker-service",
 		selectors.LabelAppKubernetesManagedBy: common.OperatorName,
-		// Domain-specific labels
-		selectors.LabelBrokerService: reconciler.instance.Name,
 	}
 	desired.Spec.Resources = reconciler.instance.Spec.Resources
 
@@ -760,9 +753,8 @@ func (reconciler *BrokerServiceInstanceReconciler) processService() error {
 		}
 	}
 
-	desired.Spec.Selector = map[string]string{
-		selectors.LabelBrokerService: reconciler.instance.Name,
-	}
+	desired.Spec.Selector = selectors.BrokerLabels(reconciler.instance.Name)
+	desired.Spec.PublishNotReadyAddresses = true
 	// for the generated ServiceMonitor to find this Service and its metrics port
 	desired.Labels = serviceLabels(reconciler.instance)
 	desired.Spec.Ports = []corev1.ServicePort{{
@@ -1712,8 +1704,7 @@ func renderControlPlane(cl client.Client, brokerCr *broker.Broker, env []corev1.
 					Command: []string{
 						"/bin/bash",
 						"-c",
-						// use curl with mtls as the broker-cert to pull the status to find start state using dns
-						fmt.Sprintf(`export STATEFUL_SET_ORDINAL=${HOSTNAME##*-};curl --cacert %s --cert %s/tls.crt --key %s/tls.key  https://%s:8778/jolokia/read/org.apache.activemq.artemis:broker=%%22%s%%22/Status | grep -w -P "(START|STOPP)(ED|ING)"`, caCertPath, certSecretPath, certSecretPath, common.OrdinalStringFQDNS(brokerCr.Name, brokerCr.Namespace, "$STATEFUL_SET_ORDINAL"), brokerName),
+						fmt.Sprintf(`curl --cacert %s --cert %s/tls.crt --key %s/tls.key https://%s:8778/jolokia/read/org.apache.activemq.artemis:broker=%%22%s%%22/Status | grep -w -P "(START|STOPP)(ED|ING)"`, caCertPath, certSecretPath, certSecretPath, common.ServiceFQDNS(brokerCr.Name, brokerCr.Namespace), brokerName),
 					},
 				},
 			},

@@ -42,8 +42,8 @@ import (
 
 	v1beta2 "github.com/arkmq-org/arkmq-org-broker-operator/v2/api/v1beta2"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/utils/common"
-	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/utils/namer"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 var _ = Describe("minimal", Label("bsvc"), func() {
@@ -90,7 +90,7 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 	})
 
 	Context("basic deploy", func() {
-		It("verify ss resource version", func() {
+		It("verify deployment resource version", func() {
 			if os.Getenv("USE_EXISTING_CLUSTER") != "true" {
 				return
 			}
@@ -107,7 +107,6 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 
 			ctx := context.Background()
 
-			// empty CRD, name is used for cert subject to match the headless service
 			crd := v1beta2.Broker{
 				TypeMeta: metav1.TypeMeta{
 					Kind:       "Broker",
@@ -127,7 +126,7 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
 				candidate.Spec.SecretName = sharedOperandCertName
 				candidate.Spec.CommonName = "arkmq-org-broker-operand"
-				candidate.Spec.DNSNames = []string{common.OrdinalFQDNS(crd.Name, defaultNamespace, 0)}
+				candidate.Spec.DNSNames = []string{common.ServiceFQDNS(crd.Name, defaultNamespace)}
 				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
@@ -147,6 +146,8 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 
 			controlPlane := mountControlPlane(ctx, &crd)
 
+			CreateBrokerServiceForTest(&crd)
+
 			By("Deploying the CRD " + crd.Name)
 			Expect(k8sClient.Create(ctx, &crd)).Should(Succeed())
 
@@ -164,29 +165,29 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 				g.Expect(meta.IsStatusConditionTrue(createdCrd.Status.Conditions, v1beta2.ConfigAppliedConditionType)).Should(BeTrue())
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
-			By("Checking SS version")
+			By("Checking Deployment version")
 
-			var ssResourceVersion string
-			var ssGeneration int64
+			var depResourceVersion string
+			var depGeneration int64
 
-			ssKey := types.NamespacedName{
-				Name:      namer.CrToSS(crd.Name),
+			depKey := types.NamespacedName{
+				Name:      crd.Name,
 				Namespace: defaultNamespace,
 			}
-			currentSS := &appsv1.StatefulSet{}
+			currentDep := &appsv1.Deployment{}
 
 			Eventually(func(g Gomega) {
-				g.Expect(k8sClient.Get(ctx, ssKey, currentSS)).Should(Succeed())
-				g.Expect(currentSS.Status.ReadyReplicas).Should(BeEquivalentTo(1))
-				ssResourceVersion = currentSS.ResourceVersion
-				ssGeneration = currentSS.Generation
+				g.Expect(k8sClient.Get(ctx, depKey, currentDep)).Should(Succeed())
+				g.Expect(currentDep.Status.ReadyReplicas).Should(BeEquivalentTo(1))
+				depResourceVersion = currentDep.ResourceVersion
+				depGeneration = currentDep.Generation
 
 				if verbose {
-					fmt.Printf("SS RV: %s GEN: %d STATUS: %v\n\n", currentSS.ResourceVersion, currentSS.Generation, currentSS.Status)
+					fmt.Printf("Dep RV: %s GEN: %d STATUS: %v\n\n", currentDep.ResourceVersion, currentDep.Generation, currentDep.Status)
 				}
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
-			By("updating CR and verifying no rollout of SS")
+			By("updating CR and verifying no rollout of Deployment")
 			Eventually(func(g Gomega) {
 				g.Expect(k8sClient.Get(ctx, brokerKey, createdCrd)).Should(Succeed())
 				createdCrd.Spec.BrokerProperties = []string{
@@ -209,34 +210,41 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
-			By("verifying no ss update")
+			By("verifying no deployment update")
 			Eventually(func(g Gomega) {
-				g.Expect(k8sClient.Get(ctx, ssKey, currentSS)).Should(Succeed())
+				g.Expect(k8sClient.Get(ctx, depKey, currentDep)).Should(Succeed())
 
 				if verbose {
-					fmt.Printf("AFTER SS RV: %s GEN: %d STATUS: %v\n\n", ssResourceVersion, currentSS.Generation, currentSS.Status)
+					fmt.Printf("AFTER Dep RV: %s GEN: %d STATUS: %v\n\n", depResourceVersion, currentDep.Generation, currentDep.Status)
 				}
 
-				g.Expect(currentSS.Status.ReadyReplicas).Should(BeEquivalentTo(1))
-				g.Expect(currentSS.ResourceVersion).To(Equal(ssResourceVersion))
-				g.Expect(currentSS.Generation).To(BeEquivalentTo(ssGeneration))
+				g.Expect(currentDep.Status.ReadyReplicas).Should(BeEquivalentTo(1))
+				g.Expect(currentDep.ResourceVersion).To(Equal(depResourceVersion))
+				g.Expect(currentDep.Generation).To(BeEquivalentTo(depGeneration))
 
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
-			pod0Key := types.NamespacedName{
-				Name:      namer.CrToSSOrdinal(crd.Name, 0),
-				Namespace: defaultNamespace,
-			}
-			currentPod := &corev1.Pod{}
+			By("verifying pod exists via label selector")
+			podList := &corev1.PodList{}
+			labels := GetDefaultLabelsForBroker(createdCrd)
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.List(ctx, podList,
+					client.InNamespace(defaultNamespace),
+					client.MatchingLabels(labels),
+				)).Should(Succeed())
+				g.Expect(podList.Items).To(HaveLen(1))
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
-			Expect(k8sClient.Get(ctx, pod0Key, currentPod)).Should(Succeed())
+			podName := podList.Items[0].Name
 
 			CleanResource(createdCrd, createdCrd.Name, defaultNamespace)
 			Expect(k8sClient.Delete(ctx, controlPlane)).Should(Succeed())
 
 			By("verifying pod not stuck in terminating")
 			Eventually(func(g Gomega) {
-				g.Expect(k8sClient.Get(ctx, pod0Key, currentPod)).ShouldNot(Succeed())
+				currentPod := &corev1.Pod{}
+				podKey := types.NamespacedName{Name: podName, Namespace: defaultNamespace}
+				g.Expect(k8sClient.Get(ctx, podKey, currentPod)).ShouldNot(Succeed())
 			}, "10s").Should(Succeed())
 
 		})
@@ -279,7 +287,7 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
 				candidate.Spec.SecretName = sharedOperandCertName
 				candidate.Spec.CommonName = "arkmq-org-broker-operand"
-				candidate.Spec.DNSNames = []string{common.OrdinalFQDNS(crd.Name, defaultNamespace, 0)}
+				candidate.Spec.DNSNames = []string{common.ServiceFQDNS(crd.Name, defaultNamespace)}
 				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
@@ -297,16 +305,16 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 				}
 			})
 
-			// how the jdk command line can be configured or modified
 			crd.Spec.Env = []corev1.EnvVar{
 				{Name: "JDK_JAVA_OPTIONS", Value: "-Djavax.net.debug=ssl -Djava.security.debug=logincontext"},
-				//{Name: "JAVA_ARGS_APPEND", Value: "-DordinalProp=${STATEFUL_SET_ORDINAL}"},
 			}
 			crd.Spec.BrokerProperties = []string{
 				"messageCounterSamplePeriod=500",
 			}
 
 			controlPlane := mountControlPlane(ctx, &crd)
+
+			CreateBrokerServiceForTest(&crd)
 
 			By("Deploying the CRD " + crd.ObjectMeta.Name)
 			Expect(k8sClient.Create(ctx, &crd)).Should(Succeed())
@@ -326,7 +334,7 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
-			serverName := common.OrdinalFQDNS(crd.Name, defaultNamespace, 0)
+			serverName := common.ServiceFQDNS(crd.Name, defaultNamespace)
 			By("setting up operator identity on http client")
 			httpClient := http.Client{
 				Transport: http.DefaultTransport,

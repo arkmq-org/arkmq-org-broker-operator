@@ -109,23 +109,23 @@ var _ = Describe("brokerservice deployed gating", func() {
 		err = cl.Status().Update(context.TODO(), brokerCR)
 		Expect(err).NotTo(HaveOccurred())
 
-		ss := &appsv1.StatefulSet{
+		dep := &appsv1.Deployment{
 			ObjectMeta: metav1.ObjectMeta{
-				Name:      svcName + "-ss",
+				Name:      svcName,
 				Namespace: ns,
 			},
-			Spec: appsv1.StatefulSetSpec{
+			Spec: appsv1.DeploymentSpec{
+				Selector: &metav1.LabelSelector{
+					MatchLabels: selectors.BrokerLabels(svcName),
+				},
 				Template: corev1.PodTemplateSpec{
 					ObjectMeta: metav1.ObjectMeta{
-						Labels: map[string]string{
-							selectors.LabelAppKubernetesInstance: svcName,
-							selectors.LabelBrokerService:         svcName,
-						},
+						Labels: selectors.BrokerLabels(svcName),
 					},
 				},
 			},
 		}
-		err = cl.Create(context.TODO(), ss)
+		err = cl.Create(context.TODO(), dep)
 		Expect(err).NotTo(HaveOccurred())
 
 		_, err = r.Reconcile(context.TODO(), req)

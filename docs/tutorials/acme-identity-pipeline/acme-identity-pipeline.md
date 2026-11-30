@@ -1396,7 +1396,9 @@ The restart brings every pod back, in no particular order. The chunk below waits
 ```bash {"stage":"identity", "label":"wait for the control plane", "runtime":"bash"}
 kubectl config use-context acme-identity-pipeline
 kubectl wait node acme-identity-pipeline --for=condition=Ready --timeout=300s
-kubectl get pod -n kube-system -l component=kube-apiserver -o jsonpath='{.items[0].spec.containers[0].command}' | grep -q -- "--oidc-issuer-url=${ACME_ISSUER}"
+until kubectl get pod -n kube-system -l component=kube-apiserver -o jsonpath='{.items[0].spec.containers[0].command}' | grep -q -- "--oidc-issuer-url=${ACME_ISSUER}"; do
+  echo "Waiting for the API server to restart with OIDC flags" && sleep 5
+done
 kubectl wait deployment --for=condition=Available -n cert-manager --timeout=300s cert-manager cert-manager-webhook trust-manager
 until kubectl apply --dry-run=server -f - >/dev/null 2>&1 <<'EOF'
 apiVersion: cert-manager.io/v1
@@ -3236,7 +3238,7 @@ Extra: authentication.kubernetes.io/credential-id   [JTI=d3a26581-6bdb-786d-8005
 ```
 
 ```bash {"stage":"metrics", "label":"alice reads core-prd metrics", "runtime":"bash"}
-test "$(curl -s -o /dev/null -w '%{http_code}' --cacert "${ACME_CA}" -H "Authorization: Bearer ${TOKEN}" -G "${TENANCY_URL}/api/v1/query" -H "X-Namespace: acme-platform" --data-urlencode 'query=sum(container_memory_working_set_bytes{pod=~"core-prd-ss-.*",container=""})' )" = 403
+test "$(curl -s -o /dev/null -w '%{http_code}' --cacert "${ACME_CA}" -H "Authorization: Bearer ${TOKEN}" -G "${TENANCY_URL}/api/v1/query" -H "X-Namespace: acme-platform" --data-urlencode 'query=sum(container_memory_working_set_bytes{pod=~"core-prd-.*",container=""})' )" = 403
 echo "alice -> acme-platform (broker memory): 403"
 apps=$(curl -s --cacert "${ACME_CA}" -H "Authorization: Bearer ${TOKEN}" -G "${TENANCY_URL}/api/v1/query" -H "X-Namespace: acme-enroll" --data-urlencode 'query=sum by (brokerapp) (broker_address_message_count{job="core-prd-metrics"})'  | jq -r '.data.result[].metric.brokerapp' | sort | tr '\n' ' ')
 echo "alice -> acme-enroll (address depth per app): ${apps}"
@@ -3324,7 +3326,7 @@ for ns in acme-enroll acme-ident acme-notify acme-ident-sim; do
   echo "platform -> ${ns}: ${series} app(s)"
   test "${series}" -ge 1
 done
-test "$(curl -s -o /dev/null -w '%{http_code}' --cacert "${ACME_CA}" -H "Authorization: Bearer ${TOKEN}" -G "${TENANCY_URL}/api/v1/query" -H "X-Namespace: acme-platform" --data-urlencode 'query=sum(container_memory_working_set_bytes{pod=~"core-prd-ss-.*",container=""})' )" = 200
+test "$(curl -s -o /dev/null -w '%{http_code}' --cacert "${ACME_CA}" -H "Authorization: Bearer ${TOKEN}" -G "${TENANCY_URL}/api/v1/query" -H "X-Namespace: acme-platform" --data-urlencode 'query=sum(container_memory_working_set_bytes{pod=~"core-prd-.*",container=""})' )" = 200
 echo "platform -> acme-platform (broker memory): 200"
 test "$(curl -s --cacert "${ACME_CA}" -H "Authorization: Bearer ${TOKEN}" -G "${TENANCY_URL}/api/v1/query" -H "X-Namespace: acme-enroll" --data-urlencode 'query=max by (broker) (broker_address_message_count{queue="IDENT.REQUEST"})'  | jq -r '.data.result[0].metric.broker')" = core-prd
 test "$(curl -s --cacert "${ACME_CA}" -H "Authorization: Bearer ${TOKEN}" -G "${TENANCY_URL}/api/v1/query" -H "X-Namespace: acme-ident-sim" --data-urlencode 'query=max by (broker) (broker_address_message_count{queue="IDENT.REQUEST"})'  | jq -r '.data.result[0].metric.broker')" = core-sim
@@ -3357,10 +3359,10 @@ for ns in acme-enroll acme-ident acme-notify acme-ident-sim; do
   echo "platform, Team = ${ns}: ${apps}"
   test -n "${apps}"
 done
-memory='{"from":"now-5m","to":"now","queries":[{"refId":"A","datasource":{"uid":"acme-platform"},"expr":"max by (pod) (container_memory_working_set_bytes{pod=~\"core-.*-ss-.*\",container=\"\"})","instant":true}]}'
-pods=$(curl -s -b "${JAR}" -H 'Content-Type: application/json' "${GRAFANA_URL}/api/ds/query" -d "${memory}" | jq -r '[.results.A.frames[].schema.fields[] | .labels.pod // empty] | sort | join(" ")')
-echo "platform, Broker memory: ${pods}"
-test "${pods}" = "core-prd-ss-0 core-sim-ss-0"
+memory='{"from":"now-5m","to":"now","queries":[{"refId":"A","datasource":{"uid":"acme-platform"},"expr":"max by (pod) (container_memory_working_set_bytes{pod=~\"core-(prd|sim)-.*\",container=\"\"})","instant":true}]}'
+pod_count=$(curl -s -b "${JAR}" -H 'Content-Type: application/json' "${GRAFANA_URL}/api/ds/query" -d "${memory}" | jq -r '[.results.A.frames[].schema.fields[] | .labels.pod // empty] | length')
+echo "platform, Broker memory: ${pod_count} pods"
+test "${pod_count}" = 2
 ```
 ```shell markdown_runner
 Grafana session: login platform, org role Admin
@@ -3368,7 +3370,7 @@ platform, Team = acme-enroll: capture scorer
 platform, Team = acme-ident: registry-sync
 platform, Team = acme-notify: notifier
 platform, Team = acme-ident-sim: loadtest loadtest-prd
-platform, Broker memory: core-prd-ss-0 core-sim-ss-0
+platform, Broker memory: 2 pods
 ```
 
 ![The platform user, Team = acme-platform: the Broker memory row answers, working set of both brokers under their 1 GiB limit](assets/images/platform-broker-memory.png)

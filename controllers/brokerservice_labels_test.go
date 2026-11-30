@@ -96,7 +96,6 @@ var _ = Describe("brokerservice pod labels", func() {
 		Expect(labels).NotTo(HaveKey(selectors.LabelAppKubernetesName))
 		Expect(labels[selectors.LabelAppKubernetesComponent]).To(Equal("broker-service"))
 		Expect(labels[selectors.LabelAppKubernetesManagedBy]).To(Equal(common.OperatorName))
-		Expect(labels[selectors.LabelBrokerService]).To(Equal(svcName))
 	})
 
 	It("network policy matches broker service label", Label(unitLabel), func() {
@@ -119,7 +118,7 @@ var _ = Describe("brokerservice pod labels", func() {
 			Spec: networkingv1.NetworkPolicySpec{
 				PodSelector: metav1.LabelSelector{
 					MatchLabels: map[string]string{
-						selectors.LabelBrokerService: svcName,
+						selectors.LabelAppKubernetesInstance: svcName,
 					},
 				},
 				Ingress: []networkingv1.NetworkPolicyIngressRule{
@@ -177,23 +176,23 @@ var _ = Describe("brokerservice pod labels", func() {
 
 		Expect(meta.IsStatusConditionTrue(updatedService.Status.Conditions, v1beta2.ValidConditionType)).To(BeTrue())
 
-		ss := &appsv1.StatefulSet{
+		dep := &appsv1.Deployment{
 			ObjectMeta: metav1.ObjectMeta{
-				Name:      svcName + "-ss",
+				Name:      svcName,
 				Namespace: ns,
 			},
-			Spec: appsv1.StatefulSetSpec{
+			Spec: appsv1.DeploymentSpec{
+				Selector: &metav1.LabelSelector{
+					MatchLabels: selectors.BrokerLabels(svcName),
+				},
 				Template: corev1.PodTemplateSpec{
 					ObjectMeta: metav1.ObjectMeta{
-						Labels: map[string]string{
-							selectors.LabelAppKubernetesInstance: svcName,
-							selectors.LabelBrokerService:         svcName,
-						},
+						Labels: selectors.BrokerLabels(svcName),
 					},
 				},
 			},
 		}
-		Expect(cl.Create(context.TODO(), ss)).NotTo(HaveOccurred())
+		Expect(cl.Create(context.TODO(), dep)).NotTo(HaveOccurred())
 
 		broker := &v1beta2.Broker{}
 		err = cl.Get(context.TODO(), types.NamespacedName{Name: svcName, Namespace: ns}, broker)
@@ -283,24 +282,23 @@ var _ = Describe("brokerservice pod labels", func() {
 
 		Expect(meta.IsStatusConditionTrue(updatedService.Status.Conditions, v1beta2.ValidConditionType)).To(BeTrue())
 
-		ss := &appsv1.StatefulSet{
+		dep := &appsv1.Deployment{
 			ObjectMeta: metav1.ObjectMeta{
-				Name:      svcName + "-ss",
+				Name:      svcName,
 				Namespace: ns,
 			},
-			Spec: appsv1.StatefulSetSpec{
+			Spec: appsv1.DeploymentSpec{
+				Selector: &metav1.LabelSelector{
+					MatchLabels: selectors.BrokerLabels(svcName),
+				},
 				Template: corev1.PodTemplateSpec{
 					ObjectMeta: metav1.ObjectMeta{
-						Labels: map[string]string{
-							selectors.LabelAppKubernetesInstance:  svcName,
-							selectors.LabelAppKubernetesComponent: "broker-service",
-							selectors.LabelBrokerService:          svcName,
-						},
+						Labels: selectors.BrokerLabels(svcName),
 					},
 				},
 			},
 		}
-		Expect(cl.Create(context.TODO(), ss)).NotTo(HaveOccurred())
+		Expect(cl.Create(context.TODO(), dep)).NotTo(HaveOccurred())
 
 		broker := &v1beta2.Broker{}
 		err = cl.Get(context.TODO(), types.NamespacedName{Name: svcName, Namespace: ns}, broker)

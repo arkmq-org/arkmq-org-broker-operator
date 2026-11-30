@@ -1961,19 +1961,20 @@ var orderedTypes *([]reflect.Type)
 
 func getOrderedTypeList() []reflect.Type {
 	if orderedTypes == nil {
-		types := make([]reflect.Type, 10)
+		types := make([]reflect.Type, 11)
 
 		// we want to create/update in this order
 		types[0] = reflect.TypeOf(corev1.Secret{})
 		types[1] = reflect.TypeOf(corev1.ConfigMap{})
 		types[2] = reflect.TypeOf(appsv1.StatefulSet{})
-		types[3] = reflect.TypeOf(corev1.Service{})
-		types[4] = reflect.TypeOf(netv1.Ingress{})
-		types[5] = reflect.TypeOf(routev1.Route{})
-		types[6] = reflect.TypeOf(gatewayv1.TLSRoute{})
-		types[7] = reflect.TypeOf(gatewayv1.HTTPRoute{})
-		types[8] = reflect.TypeOf(policyv1.PodDisruptionBudget{})
-		types[9] = reflect.TypeOf(netv1.NetworkPolicy{})
+		types[3] = reflect.TypeOf(appsv1.Deployment{})
+		types[4] = reflect.TypeOf(corev1.Service{})
+		types[5] = reflect.TypeOf(netv1.Ingress{})
+		types[6] = reflect.TypeOf(routev1.Route{})
+		types[7] = reflect.TypeOf(gatewayv1.TLSRoute{})
+		types[8] = reflect.TypeOf(gatewayv1.HTTPRoute{})
+		types[9] = reflect.TypeOf(policyv1.PodDisruptionBudget{})
+		types[10] = reflect.TypeOf(netv1.NetworkPolicy{})
 		orderedTypes = &types
 	}
 	return *orderedTypes

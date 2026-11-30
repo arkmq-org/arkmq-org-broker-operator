@@ -1220,6 +1220,10 @@ func OrdinalStringFQDNS(crName string, crNamespace string, ordinal string) strin
 	return fmt.Sprintf("%s-ss-%s.%s-hdls-svc.%s.svc.%s", crName, ordinal, crName, crNamespace, GetClusterDomain())
 }
 
+func ServiceFQDNS(crName string, crNamespace string) string {
+	return fmt.Sprintf("%s.%s.svc.%s", crName, crNamespace, GetClusterDomain())
+}
+
 func ClusterDNSWildCard(crName string, crNamespace string) string {
 	// from NewHeadlessServiceForCR2 and
 	// https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/#a-aaaa-records

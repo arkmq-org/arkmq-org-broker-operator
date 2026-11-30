@@ -108,7 +108,7 @@ graph TD
         Operator["ArkMQ Broker Operator"]
 
         subgraph sa_scenario ["BrokerService / BrokerApp"]
-            BrokerSvc["BrokerService<br/>(messaging-service-ss-0)"]
+            BrokerSvc["BrokerService<br/>(messaging-service)"]
             BrokerApp["BrokerApp<br/>(first-app)"]
             BindingSecret["Binding Secret<br/>(first-app-binding-secret)"]
             SAProducer["sa-producer Job"]
@@ -795,7 +795,6 @@ spec:
   dnsNames:
   - messaging-service
   - messaging-service.broker-tutorial.svc.cluster.local
-  - '*.messaging-service-hdls-svc.broker-tutorial.svc.cluster.local'
   issuerRef:
     name: ca-issuer
     kind: ClusterIssuer
@@ -1064,7 +1063,7 @@ job.batch/sa-consumer condition met
 ## Configure Prometheus Scraping
 
 The `BrokerService` already manages a running broker pod
-(`messaging-service-ss-0`) with a Prometheus metrics endpoint on port `8888`,
+with a Prometheus metrics endpoint on port `8888`,
 and the operator has already generated the `ServiceMonitor` that scrapes it over
 mTLS, using the certificate created in the
 [PKI section](#create-certificate-authority-and-issuers). It is labelled
@@ -1306,7 +1305,7 @@ pod "test-grafana-ds" deleted from broker-tutorial namespace
 
 ### Create the Grafana Dashboard
 
-The dashboard panels reference `messaging-service-ss-0` — the pod created by the `BrokerService`.
+The dashboard panels reference the broker pod created by the `BrokerService` using a regex match on `messaging-service-.*`.
 
 ```bash {"stage":"grafana", "runtime":"bash", "label":"create grafana dashboard"}
 kubectl apply -f - <<EOF
@@ -1384,7 +1383,7 @@ data:
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "targets": [{
             "datasource": { "type": "prometheus", "uid": "prometheus" },
-            "expr": "sum(rate(container_cpu_usage_seconds_total{pod=\"messaging-service-ss-0\"}[5m])) by (pod)",
+            "expr": "sum(rate(container_cpu_usage_seconds_total{pod=~\"messaging-service-.*\"}[5m])) by (pod)",
             "refId": "A",
             "legendFormat": "CPU Usage"
           }]
@@ -1396,7 +1395,7 @@ data:
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "targets": [{
             "datasource": { "type": "prometheus", "uid": "prometheus" },
-            "expr": "sum(container_memory_working_set_bytes{pod=\"messaging-service-ss-0\"}) by (pod)",
+            "expr": "sum(container_memory_working_set_bytes{pod=~\"messaging-service-.*\"}) by (pod)",
             "refId": "A",
             "legendFormat": "Memory Usage"
           }]
@@ -1750,7 +1749,7 @@ kubectl get endpointslice -l kubernetes.io/service-name=messaging-service -n bro
 **Solution:** The operator generates the `ServiceMonitor` only if the `prometheus-cert` secret existed when it reconciled the `BrokerService`. Verify the metrics port (8888) is accessible:
 ```bash
 kubectl run test-metrics --rm -i --restart=Never --image=curlimages/curl:latest -n broker-tutorial -- \
-  curl -sk https://messaging-service-ss-0.messaging-service-hdls-svc.broker-tutorial.svc.cluster.local:8161/metrics
+  curl -sk https://messaging-service.broker-tutorial.svc.cluster.local:8161/metrics
 kubectl run test-prom --rm -i --restart=Never --image=curlimages/curl:latest -n broker-tutorial -- \
   curl -s http://artemis-prometheus-svc:9090/api/v1/targets | grep artemis
 ```

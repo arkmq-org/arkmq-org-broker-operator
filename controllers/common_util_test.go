@@ -1135,6 +1135,30 @@ func CleanupAppCerts(appName string, namespace string) {
 	UninstallCert(appName+common.AppCertSecretSuffix, namespace)
 }
 
+func CreateBrokerServiceForTest(brokerCr *brokerv1beta2.Broker) *corev1.Service {
+	svc := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      brokerCr.Name,
+			Namespace: brokerCr.Namespace,
+		},
+		Spec: corev1.ServiceSpec{
+			ClusterIP:                corev1.ClusterIPNone,
+			PublishNotReadyAddresses: true,
+			Selector:                 GetDefaultLabelsForBroker(brokerCr),
+			Ports: []corev1.ServicePort{{
+				Name:     "metrics",
+				Protocol: "TCP",
+				Port:     8888,
+			}},
+		},
+	}
+	ExpectWithOffset(1, k8sClient.Create(ctx, svc)).Should(Succeed())
+	DeferCleanup(func() {
+		_ = k8sClient.Delete(ctx, svc)
+	})
+	return svc
+}
+
 func CleanupServiceCerts(serviceName string, namespace string) {
 	UninstallCert(serviceName+"-"+common.DefaultOperandCertSecretName, namespace)
 	UninstallCert(common.DefaultPrometheusCertSecretName, namespace)
