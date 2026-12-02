@@ -18,12 +18,11 @@ import (
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/brokervolumes"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/resources"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/resources/containers"
+	deploy "github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/resources/deployments"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/resources/networkpolicies"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/resources/persistentvolumeclaims"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/resources/pods"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/resources/secrets"
-	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/resources/serviceports"
-	ss "github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/resources/statefulsets"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/templates"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/utils/common"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/utils/jolokia_client"
@@ -172,7 +171,7 @@ func (r *BrokerReconciler) Reconcile(ctx context.Context, request ctrl.Request) 
 func (r *BrokerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	builder := ctrl.NewControllerManagedBy(mgr).
 		For(&v1beta2.Broker{}).
-		Owns(&appsv1.StatefulSet{}).
+		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.Secret{}).
 		Owns(&corev1.ConfigMap{}).
 		Owns(&corev1.Service{}).
@@ -214,33 +213,45 @@ func reconcileMeAnnotationPredicate() predicate.Predicate {
 }
 
 // mapPodToBrokerCR maps a Pod event to the owning Broker CR by traversing the
-// ownership chain: Pod -> StatefulSet -> Broker CR. All lookups hit the
-// informer cache (no API round-trips).
+// ownership chain: Pod -> ReplicaSet -> Deployment -> Broker CR. All lookups
+// hit the informer cache (no API round-trips).
 func (r *BrokerReconciler) mapPodToBrokerCR(ctx context.Context, obj rtclient.Object) []reconcile.Request {
 	pod, ok := obj.(*corev1.Pod)
 	if !ok {
 		return nil
 	}
 
-	for _, ownerRef := range pod.GetOwnerReferences() {
-		if ownerRef.Kind != "StatefulSet" {
+	for _, podOwner := range pod.GetOwnerReferences() {
+		if podOwner.Kind != "ReplicaSet" {
 			continue
 		}
-		ss := &appsv1.StatefulSet{}
+		rs := &appsv1.ReplicaSet{}
 		if err := r.Get(ctx, types.NamespacedName{
 			Namespace: pod.Namespace,
-			Name:      ownerRef.Name,
-		}, ss); err != nil {
+			Name:      podOwner.Name,
+		}, rs); err != nil {
 			return nil
 		}
-		for _, ssOwner := range ss.GetOwnerReferences() {
-			if ssOwner.Kind == "Broker" {
-				return []reconcile.Request{{
-					NamespacedName: types.NamespacedName{
-						Namespace: pod.Namespace,
-						Name:      ssOwner.Name,
-					},
-				}}
+		for _, rsOwner := range rs.GetOwnerReferences() {
+			if rsOwner.Kind != "Deployment" {
+				continue
+			}
+			dep := &appsv1.Deployment{}
+			if err := r.Get(ctx, types.NamespacedName{
+				Namespace: pod.Namespace,
+				Name:      rsOwner.Name,
+			}, dep); err != nil {
+				return nil
+			}
+			for _, depOwner := range dep.GetOwnerReferences() {
+				if depOwner.Kind == "Broker" {
+					return []reconcile.Request{{
+						NamespacedName: types.NamespacedName{
+							Namespace: pod.Namespace,
+							Name:      depOwner.Name,
+						},
+					}}
+				}
 			}
 		}
 	}
@@ -347,18 +358,13 @@ func (reconciler *BrokerReconcilerImpl) Process(customResource *v1beta2.Broker, 
 		return err
 	}
 
-	// currentStateful Set is a clone of what exists if already deployed
-	// what follows should transform the resources using the crd
-	// if the transformation results in some change, process resources will respect that
-	// comparisons should not be necessary, leave that to process resources
-	desiredStatefulSet, err := reconciler.ProcessStatefulSet(customResource, namer, client)
+	desiredDeployment, err := reconciler.ProcessDeployment(customResource, namer, client)
 	if err != nil {
-		//reconciler.log.Error(err, "Error processing stafulset")
-		return fmt.Errorf("failed to process stateful set, %w", err)
+		return fmt.Errorf("failed to process deployment, %w", err)
 	}
 
 	requestedReplicas := common.DefaultDeploymentSize
-	desiredStatefulSet.Spec.Replicas = &requestedReplicas
+	desiredDeployment.Spec.Replicas = &requestedReplicas
 	if customResource.Spec.PodDisruptionBudget != nil {
 		reconciler.applyPodDisruptionBudget(customResource)
 	}
@@ -367,11 +373,9 @@ func (reconciler *BrokerReconcilerImpl) Process(customResource *v1beta2.Broker, 
 		reconciler.applyNetworkPolicy(customResource)
 	}
 
-	// mods to env var values sourced from secrets are not detected by process resources
-	// track updates in trigger env var that has a total checksum
-	trackSecretCheckSumInEnvVar(common.ToResourceList(reconciler.requestedResources), desiredStatefulSet.Spec.Template.Spec.Containers)
+	trackSecretCheckSumInEnvVar(common.ToResourceList(reconciler.requestedResources), desiredDeployment.Spec.Template.Spec.Containers)
 
-	reconciler.trackDesired(desiredStatefulSet)
+	reconciler.trackDesired(desiredDeployment)
 
 	// this will apply any deltas/updates
 	err = reconciler.ProcessResources(customResource, client, scheme)
@@ -402,44 +406,36 @@ func (reconciler *BrokerReconcilerImpl) getFromDeployed(kind reflect.Type, name 
 	return nil
 }
 
-func (reconciler *BrokerReconcilerImpl) ProcessStatefulSet(customResource *v1beta2.Broker, namer common.Namers, client rtclient.Client) (*appsv1.StatefulSet, error) {
+func (reconciler *BrokerReconcilerImpl) ProcessDeployment(customResource *v1beta2.Broker, namer common.Namers, client rtclient.Client) (*appsv1.Deployment, error) {
 
 	reqLogger := reconciler.log.WithName(customResource.Name)
 
-	ssNamespacedName := types.NamespacedName{
+	deployNamespacedName := types.NamespacedName{
 		Namespace: customResource.Namespace,
 		Name:      namer.SsNameBuilder.Name(),
 	}
 
 	var err error
-	var currentStatefulSet *appsv1.StatefulSet
-	obj := reconciler.cloneOfDeployed(reflect.TypeFor[appsv1.StatefulSet](), ssNamespacedName.Name)
+	var currentDeployment *appsv1.Deployment
+	obj := reconciler.cloneOfDeployed(reflect.TypeFor[appsv1.Deployment](), deployNamespacedName.Name)
 	if obj != nil {
-		currentStatefulSet = obj.(*appsv1.StatefulSet)
+		currentDeployment = obj.(*appsv1.Deployment)
 	}
 
-	reqLogger.V(2).Info("Reconciling desired statefulset", "name", ssNamespacedName, "current", currentStatefulSet)
-	currentStatefulSet, err = reconciler.StatefulSetForCR(customResource, namer, currentStatefulSet, client)
+	reqLogger.V(2).Info("Reconciling desired deployment", "name", deployNamespacedName, "current", currentDeployment)
+	currentDeployment, err = reconciler.DeploymentForCR(customResource, namer, currentDeployment, client)
 	if err != nil {
-		//reqLogger.Error(err, "Error creating new stafulset")
-		return nil, fmt.Errorf("error creating stateful set, %w", err)
+		return nil, fmt.Errorf("error creating deployment, %w", err)
 	}
 
-	var headlessServiceDefinition *corev1.Service
-	headlesServiceName := namer.SvcHeadlessNameBuilder.Name()
-	obj = reconciler.cloneOfDeployed(reflect.TypeFor[corev1.Service](), headlesServiceName)
-	if obj != nil {
-		headlessServiceDefinition = obj.(*corev1.Service)
+	if err = reconciler.EnsurePersistentVolumeClaims(customResource, namer, client); err != nil {
+		return nil, fmt.Errorf("error ensuring persistent volume claims, %w", err)
 	}
-
-	labels := namer.LabelBuilder.Labels()
-	headlessServiceDefinition = svc.NewHeadlessServiceForCR2(client, headlesServiceName, ssNamespacedName.Namespace, serviceports.GetDefaultPorts(true), labels, headlessServiceDefinition)
-	reconciler.trackDesired(headlessServiceDefinition)
 
 	if customResource.Spec.RevisionHistoryLimit != nil {
-		currentStatefulSet.Spec.RevisionHistoryLimit = customResource.Spec.RevisionHistoryLimit
+		currentDeployment.Spec.RevisionHistoryLimit = customResource.Spec.RevisionHistoryLimit
 	}
-	return currentStatefulSet, nil
+	return currentDeployment, nil
 }
 
 func (reconciler *BrokerReconcilerImpl) applyPodDisruptionBudget(customResource *v1beta2.Broker) {
@@ -480,7 +476,7 @@ func (reconciler *BrokerReconcilerImpl) applyNetworkPolicy(customResource *v1bet
 		existingNP = existing.(*netv1.NetworkPolicy)
 	}
 
-	desired := networkpolicies.NewNetworkPolicy(existingNP, customResource.Name, customResource.Namespace, true, nil)
+	desired := networkpolicies.NewNetworkPolicy(existingNP, customResource.Name, customResource.Namespace, selectors.BrokerLabels(customResource.Name), true, nil)
 
 	reconciler.trackDesired(desired)
 }
@@ -622,14 +618,6 @@ func formatTemplatedStringForBroker(customResource *v1beta2.Broker, template str
 
 func (reconciler *BrokerReconcilerImpl) CurrentDeployedResources(customResource *v1beta2.Broker, client rtclient.Client) {
 	var err error
-	if customResource.Spec.PersistenceEnabled {
-		pvcKey := types.NamespacedName{
-			Namespace: customResource.Namespace,
-			Name:      customResource.Name + "-" + namer.CrToSS(customResource.Name) + "-0",
-		}
-		brokervolumes.RemovePVCOwnerRef(pvcKey, customResource.UID, client, reconciler.log)
-	}
-
 	reconciler.deployed, err = brokerstatus.GetDeployedResources(customResource, client, reconciler.isOnOpenShift)
 	if err != nil {
 		reconciler.log.Error(err, "error getting deployed resources")
@@ -851,14 +839,14 @@ func MakeContainerPortsForBroker(cr *v1beta2.Broker) []corev1.ContainerPort {
 	return containerPorts
 }
 
-func (reconciler *BrokerReconcilerImpl) PodTemplateSpecForCR(customResource *v1beta2.Broker, namer common.Namers, currentStatefulSet *appsv1.StatefulSet, client rtclient.Client) (*corev1.PodTemplateSpec, error) {
+func (reconciler *BrokerReconcilerImpl) PodTemplateSpecForCR(customResource *v1beta2.Broker, namer common.Namers, currentDeployment *appsv1.Deployment, client rtclient.Client) (*corev1.PodTemplateSpec, error) {
 
 	namespacedName := types.NamespacedName{
 		Name:      customResource.Name,
 		Namespace: customResource.Namespace,
 	}
 
-	current := &currentStatefulSet.Spec.Template
+	current := &currentDeployment.Spec.Template
 
 	terminationGracePeriodSeconds := int64(60)
 
@@ -1116,23 +1104,11 @@ func (reconciler *BrokerReconcilerImpl) configureReadinessProbe(container *corev
 	}
 
 	if probeFromCr != nil {
-		conditionallyApplyValuesToPreserveDefaults(readinessProbe, probeFromCr)
-		if probeFromCr.GRPC == nil && probeFromCr.Exec == nil && probeFromCr.HTTPGet == nil && probeFromCr.TCPSocket == nil {
-			reconciler.log.V(2).Info("Adding default handler to user provided readiness Probe")
-
-			// respect existing command where already deployed
-			if readinessProbe.Exec != nil && reflect.DeepEqual(readinessProbe.Exec.Command, command) {
-				// leave it be so we don't force a reconcile
-			} else {
-				// upgrade to betterCommand!
-				readinessProbe.ProbeHandler = corev1.ProbeHandler{
-					Exec: &corev1.ExecAction{
-						Command: betterCommand,
-					},
-				}
-			}
-		} else {
+		if probeFromCr.GRPC != nil || probeFromCr.Exec != nil || probeFromCr.HTTPGet != nil || probeFromCr.TCPSocket != nil {
+			conditionallyApplyValuesToPreserveDefaults(readinessProbe, probeFromCr)
 			readinessProbe.ProbeHandler = probeFromCr.ProbeHandler
+		} else {
+			readinessProbe = nil
 		}
 	} else {
 		readinessProbe = nil
@@ -1317,37 +1293,25 @@ func (reconciler *BrokerReconcilerImpl) createExtraConfigmapsAndSecretsVolumeMou
 	return extraVolumes, extraVolumeMounts
 }
 
-func (reconciler *BrokerReconcilerImpl) StatefulSetForCR(customResource *v1beta2.Broker, namer common.Namers, currentStateFullSet *appsv1.StatefulSet, client rtclient.Client) (*appsv1.StatefulSet, error) {
-
-	//	reqLogger := reconciler.log.WithName(customResource.Name)
+func (reconciler *BrokerReconcilerImpl) DeploymentForCR(customResource *v1beta2.Broker, namer common.Namers, currentDeployment *appsv1.Deployment, client rtclient.Client) (*appsv1.Deployment, error) {
 
 	namespacedName := types.NamespacedName{
 		Name:      customResource.Name,
 		Namespace: customResource.Namespace,
 	}
 	replicas := common.DefaultDeploymentSize
-	currentStateFullSet = ss.MakeStatefulSet(currentStateFullSet, namer.SsNameBuilder.Name(), namer.SvcHeadlessNameBuilder.Name(), namespacedName, nil, namer.LabelBuilder.Labels(), &replicas)
+	currentDeployment = deploy.MakeDeployment(currentDeployment, namer.SsNameBuilder.Name(), namespacedName, nil, namer.LabelBuilder.Labels(), &replicas)
 
-	podTemplateSpec, err := reconciler.PodTemplateSpecForCR(customResource, namer, currentStateFullSet, client)
+	podTemplateSpec, err := reconciler.PodTemplateSpecForCR(customResource, namer, currentDeployment, client)
 	if err != nil {
-		//reqLogger.Error(err, "error creating pod template")
 		return nil, fmt.Errorf("error creating pod template, %w", err)
 	}
-	currentStateFullSet.Spec.Template = *podTemplateSpec
+	currentDeployment.Spec.Template = *podTemplateSpec
 
-	pvcTemplates, err := reconciler.PersistentVolumeClaimArrayForCR(customResource, namer, currentStateFullSet.Spec)
-	if err != nil {
-		return nil, fmt.Errorf("error creating volume claim templates, %w", err)
-	}
-	currentStateFullSet.Spec.VolumeClaimTemplates = pvcTemplates
-
-	return currentStateFullSet, nil
+	return currentDeployment, nil
 }
 
-func (reconciler *BrokerReconcilerImpl) PersistentVolumeClaimArrayForCR(customResource *v1beta2.Broker, namer common.Namers, spec appsv1.StatefulSetSpec) ([]corev1.PersistentVolumeClaim, error) {
-
-	var existing, current *corev1.PersistentVolumeClaim
-	pvcArray := make([]corev1.PersistentVolumeClaim, 0)
+func (reconciler *BrokerReconcilerImpl) EnsurePersistentVolumeClaims(customResource *v1beta2.Broker, namer common.Namers, client rtclient.Client) error {
 
 	if customResource.Spec.PersistenceEnabled {
 		capacity := "2Gi"
@@ -1355,7 +1319,7 @@ func (reconciler *BrokerReconcilerImpl) PersistentVolumeClaimArrayForCR(customRe
 			capacity = customResource.Spec.Storage.Size
 		}
 
-		tempateClaim := &v1beta2.VolumeClaimTemplate{
+		templateClaim := &v1beta2.VolumeClaimTemplate{
 			ObjectMeta: v1beta2.ObjectMeta{
 				Name:   customResource.Name,
 				Labels: namer.LabelBuilder.Labels(),
@@ -1370,30 +1334,44 @@ func (reconciler *BrokerReconcilerImpl) PersistentVolumeClaimArrayForCR(customRe
 			},
 		}
 		if customResource.Spec.Storage.StorageClassName != "" {
-			tempateClaim.Spec.StorageClassName = &customResource.Spec.Storage.StorageClassName
+			templateClaim.Spec.StorageClassName = &customResource.Spec.Storage.StorageClassName
 		}
 
-		existing = findExistingByName(spec.VolumeClaimTemplates, tempateClaim)
-		current = persistentvolumeclaims.PersistentVolumeClaim(customResource.Namespace, existing, tempateClaim)
-		pvcArray = append(pvcArray, *current)
-	}
-
-	for _, epvc := range customResource.Spec.ExtraVolumeClaimTemplates {
-		existing = findExistingByName(spec.VolumeClaimTemplates, &epvc)
-		current = persistentvolumeclaims.PersistentVolumeClaim(customResource.Namespace, existing, &epvc)
-		pvcArray = append(pvcArray, *current)
-	}
-
-	for index := range pvcArray {
-		if err := reconciler.applyTemplates(&pvcArray[index]); err != nil {
-			return nil, err
+		if err := reconciler.ensurePVC(customResource, templateClaim, client); err != nil {
+			return err
 		}
 	}
 
-	if len(pvcArray) > 0 {
-		return pvcArray, nil
+	for i := range customResource.Spec.ExtraVolumeClaimTemplates {
+		if err := reconciler.ensurePVC(customResource, &customResource.Spec.ExtraVolumeClaimTemplates[i], client); err != nil {
+			return err
+		}
 	}
-	return nil, nil
+
+	return nil
+}
+
+func (reconciler *BrokerReconcilerImpl) ensurePVC(customResource *v1beta2.Broker, template *v1beta2.VolumeClaimTemplate, client rtclient.Client) error {
+	pvc := persistentvolumeclaims.PersistentVolumeClaim(customResource.Namespace, nil, template)
+
+	existing := &corev1.PersistentVolumeClaim{}
+	err := client.Get(context.TODO(), types.NamespacedName{
+		Namespace: customResource.Namespace,
+		Name:      pvc.Name,
+	}, existing)
+	if err == nil {
+		return nil
+	}
+	if !k8serrors.IsNotFound(err) {
+		return fmt.Errorf("failed to check PVC %s, %w", pvc.Name, err)
+	}
+
+	if err = reconciler.applyTemplates(pvc); err != nil {
+		return err
+	}
+
+	reconciler.log.V(1).Info("Creating PVC", "name", pvc.Name)
+	return client.Create(context.TODO(), pvc)
 }
 
 func MakeEnvVarArrayForCRForBroker(customResource *v1beta2.Broker, namer common.Namers) []corev1.EnvVar {
@@ -1537,8 +1515,8 @@ func (reconciler *BrokerReconcilerImpl) AssertBrokerImageVersion(cr *v1beta2.Bro
 	statusError := reconciler.CheckStatus(cr, client, func(brokerStatus *brokerStatus, jk *jolokia_client.JkInfo) ArtemisError {
 
 		if brokerStatus.ServerStatus.Version != resolvedFullVersion {
-			err := errors.Errorf("broker version non aligned on pod %s-%s, the detected version [%s] doesn't match the spec.version [%s] resolved as [%s]",
-				namer.CrToSS(cr.Name), jk.Ordinal, brokerStatus.ServerStatus.Version, cr.Spec.Version, resolvedFullVersion)
+			err := errors.Errorf("broker version non aligned on pod %s, the detected version [%s] doesn't match the spec.version [%s] resolved as [%s]",
+				cr.Name, brokerStatus.ServerStatus.Version, cr.Spec.Version, resolvedFullVersion)
 			reqLogger.V(1).Info(err.Error(), "status", brokerStatus, "tracked", cr.Spec.Version)
 			return NewVersionMismatchError(err)
 		}
@@ -1643,22 +1621,22 @@ func (reconciler *BrokerReconcilerImpl) checkProjectionStatus(cr *v1beta2.Broker
 			}
 
 			if current.Alder32 == "" && current.FileAlder32 == "" {
-				err = errors.Errorf("out of sync on pod %s-%s, property file %s has an empty checksum",
-					namer.CrToSS(cr.Name), jk.Ordinal, name)
+				err = errors.Errorf("out of sync on pod %s, property file %s has an empty checksum",
+					cr.Name, name)
 				reqLogger.V(1).Info(err.Error(), "status", brokerStatus, "tracked", secretProjection)
 				return NewStatusOutOfSyncError(err)
 			}
 
 			if current.FileAlder32 != "" {
 				if file.FileAlder32 != current.FileAlder32 {
-					err = errors.Errorf("out of sync on pod %s-%s, mismatched file checksum on property file %s, expected: %s, current: %s. A delay can occur before a volume mount projection is refreshed.",
-						namer.CrToSS(cr.Name), jk.Ordinal, name, file.FileAlder32, current.FileAlder32)
+					err = errors.Errorf("out of sync on pod %s, mismatched file checksum on property file %s, expected: %s, current: %s. A delay can occur before a volume mount projection is refreshed.",
+						cr.Name, name, file.FileAlder32, current.FileAlder32)
 					reqLogger.V(1).Info(err.Error(), "status", brokerStatus, "tracked", secretProjection)
 					return NewStatusOutOfSyncError(err)
 				}
 			} else if file.Alder32 != current.Alder32 {
-				err = errors.Errorf("out of sync on pod %s-%s, mismatched checksum on property file %s, expected: %s, current: %s. A delay can occur before a volume mount projection is refreshed.",
-					namer.CrToSS(cr.Name), jk.Ordinal, name, file.Alder32, current.Alder32)
+				err = errors.Errorf("out of sync on pod %s, mismatched checksum on property file %s, expected: %s, current: %s. A delay can occur before a volume mount projection is refreshed.",
+					cr.Name, name, file.Alder32, current.Alder32)
 				reqLogger.V(1).Info(err.Error(), "status", brokerStatus, "tracked", secretProjection)
 				return NewStatusOutOfSyncError(err)
 			}
@@ -1667,7 +1645,7 @@ func (reconciler *BrokerReconcilerImpl) checkProjectionStatus(cr *v1beta2.Broker
 			if len(current.ApplyErrors) > 0 {
 				// some props did not apply for k
 				if applyError == nil {
-					applyError = NewInSyncWithError(secretProjection, fmt.Sprintf("%s-%s", namer.CrToSS(cr.Name), jk.Ordinal))
+					applyError = NewInSyncWithError(secretProjection, cr.Name)
 				}
 				applyError.ErrorApplyDetail(name, marshallApplyErrors(current.ApplyErrors))
 			}
@@ -1684,11 +1662,11 @@ func (reconciler *BrokerReconcilerImpl) checkProjectionStatus(cr *v1beta2.Broker
 			sort.Strings(missingKeys)
 
 			if strings.HasSuffix(secretProjection.Name, jaasConfigSuffix) {
-				err = errors.Errorf("out of sync on pod %s-%s, property files are not visible on the broker: %v. Reloadable JAAS LoginModule property files are only visible after the first login attempt that references them. If the property files are for a third party LoginModule or not reloadable, prefix the property file names with an underscore to exclude them from this condition",
-					namer.CrToSS(cr.Name), jk.Ordinal, missingKeys)
+				err = errors.Errorf("out of sync on pod %s, property files are not visible on the broker: %v. Reloadable JAAS LoginModule property files are only visible after the first login attempt that references them. If the property files are for a third party LoginModule or not reloadable, prefix the property file names with an underscore to exclude them from this condition",
+					cr.Name, missingKeys)
 			} else {
-				err = errors.Errorf("out of sync on pod %s-%s, configuration property files are not visible on the broker: %v. A delay can occur before a volume mount projection is refreshed.",
-					namer.CrToSS(cr.Name), jk.Ordinal, missingKeys)
+				err = errors.Errorf("out of sync on pod %s, configuration property files are not visible on the broker: %v. A delay can occur before a volume mount projection is refreshed.",
+					cr.Name, missingKeys)
 			}
 			reqLogger.V(1).Info(err.Error(), "status", brokerStatus, "tracked", secretProjection)
 			return NewStatusOutOfSyncMissingKeyError(err)
@@ -1984,7 +1962,6 @@ func MakeNamersForBroker(customResource *v1beta2.Broker) *common.Namers {
 	newNamers := common.Namers{
 		SsGlobalName:                  "",
 		SsNameBuilder:                 namer.NamerData{},
-		SvcHeadlessNameBuilder:        namer.NamerData{},
 		SvcPingNameBuilder:            namer.NamerData{},
 		PodsNameBuilder:               namer.NamerData{},
 		SecretsCredentialsNameBuilder: namer.NamerData{},
@@ -1993,9 +1970,8 @@ func MakeNamersForBroker(customResource *v1beta2.Broker) *common.Namers {
 		LabelBuilder:                  selectors.NewStaticLabeler(selectors.BrokerLabels(customResource.Name)),
 		GLOBAL_DATA_PATH:              "/opt/" + customResource.Name + "/data",
 	}
-	newNamers.SsNameBuilder.Base(customResource.Name).Suffix("ss").Generate()
+	newNamers.SsNameBuilder.Base(customResource.Name).Generate()
 	newNamers.SsGlobalName = customResource.Name
-	newNamers.SvcHeadlessNameBuilder.Prefix(customResource.Name).Base("hdls").Suffix("svc").Generate()
 	newNamers.SvcPingNameBuilder.Prefix(customResource.Name).Base("ping").Suffix("svc").Generate()
 	newNamers.PodsNameBuilder.Base(customResource.Name).Suffix("container").Generate()
 	newNamers.SecretsCredentialsNameBuilder.Prefix(customResource.Name).Base("credentials").Suffix("secret").Generate()
@@ -2049,8 +2025,9 @@ func (reconciler *BrokerReconcilerImpl) ensureSidecarConfig(client rtclient.Clie
 		}
 	}
 
-	podNames := []string{fmt.Sprintf("%s-ss-0", cr.Name)}
-
+	// The sidecar only patches its own pod ($POD_NAME via downward API).
+	// ResourceNames can't scope this because Deployment pod names are random
+	// and change on every restart — the Role must exist before the pod starts.
 	role := &rbacv1.Role{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            sidecarName,
@@ -2059,10 +2036,9 @@ func (reconciler *BrokerReconcilerImpl) ensureSidecarConfig(client rtclient.Clie
 		},
 		Rules: []rbacv1.PolicyRule{
 			{
-				APIGroups:     []string{""},
-				Resources:     []string{"pods"},
-				ResourceNames: podNames,
-				Verbs:         []string{"patch"},
+				APIGroups: []string{""},
+				Resources: []string{"pods"},
+				Verbs:     []string{"patch"},
 			},
 		},
 	}

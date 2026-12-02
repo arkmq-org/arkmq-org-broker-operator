@@ -5,8 +5,6 @@ import (
 	netv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
-
-	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/utils/selectors"
 )
 
 const (
@@ -18,14 +16,14 @@ const (
 // traffic to the broker pods, allowing only the ports the operator knows about.
 // When existing is non-nil its metadata is preserved so the update path keeps
 // the resource version.
-func NewNetworkPolicy(existing *netv1.NetworkPolicy, name, namespace string, restricted bool, acceptorPorts []int32) *netv1.NetworkPolicy {
+func NewNetworkPolicy(existing *netv1.NetworkPolicy, name, namespace string, podLabels map[string]string, restricted bool, acceptorPorts []int32) *netv1.NetworkPolicy {
 	desired := baseNetworkPolicy(existing, name, namespace)
-	desired.Spec = *BuildNetworkPolicySpec(name, restricted, acceptorPorts)
+	desired.Spec = *BuildNetworkPolicySpec(podLabels, restricted, acceptorPorts)
 	return desired
 }
 
 // BuildNetworkPolicySpec returns the NetworkPolicySpec used by NewNetworkPolicy.
-func BuildNetworkPolicySpec(brokerName string, restricted bool, extraPorts []int32) *netv1.NetworkPolicySpec {
+func BuildNetworkPolicySpec(podLabels map[string]string, restricted bool, extraPorts []int32) *netv1.NetworkPolicySpec {
 	ports := buildIngressPorts(restricted, extraPorts)
 	var ingress []netv1.NetworkPolicyIngressRule
 	if len(ports) > 0 {
@@ -37,7 +35,7 @@ func BuildNetworkPolicySpec(brokerName string, restricted bool, extraPorts []int
 	}
 	return &netv1.NetworkPolicySpec{
 		PodSelector: metav1.LabelSelector{
-			MatchLabels: map[string]string{selectors.LabelActiveMQArtemisKey: brokerName},
+			MatchLabels: podLabels,
 		},
 		PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress},
 		Ingress:     ingress,

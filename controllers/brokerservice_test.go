@@ -117,7 +117,7 @@ var _ = Describe("broker-service-poc", Label("bsvc"), func() {
 			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
 				candidate.Spec.SecretName = sharedOperandCertName
 				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
+				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain())}
 				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
@@ -630,7 +630,7 @@ var _ = Describe("broker-service-poc", Label("bsvc"), func() {
 			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
 				candidate.Spec.SecretName = sharedOperandCertName
 				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
+				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain())}
 				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
@@ -795,7 +795,7 @@ var _ = Describe("broker-service-poc", Label("bsvc"), func() {
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
 			By("scraping prometheus metrics and verifying queue-level metrics are exposed")
-			serverName := common.OrdinalFQDNS(serviceName, defaultNamespace, 0)
+			serverName := common.ServiceFQDNS(serviceName, defaultNamespace)
 
 			Eventually(func(g Gomega) {
 				transport := http.DefaultTransport.(*http.Transport).Clone()

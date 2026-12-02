@@ -83,11 +83,11 @@ func GetMinimalJolokiaAgents(cr *v1beta2.BrokerCluster, client rtclient.Client, 
 }
 
 func GetMinimalJolokiaAgentsForBroker(cr *v1beta2.Broker, client rtclient.Client, logger logr.Logger) []*JkInfo {
-	ordinalFqdn := common.OrdinalFQDNS(cr.Name, cr.Namespace, 0)
-	artemis := mgmt.GetArtemisAgentForRestricted(client, environments.ResolveBrokerNameFromEnvs(cr.Spec.Env, cr.Name), ordinalFqdn, logger)
+	serviceFqdn := common.ServiceFQDNS(cr.Name, cr.Namespace)
+	artemis := mgmt.GetArtemisAgentForRestricted(client, environments.ResolveBrokerNameFromEnvs(cr.Spec.Env, cr.Name), serviceFqdn, logger)
 	return []*JkInfo{{
 		Artemis: artemis,
-		IP:      ordinalFqdn,
+		IP:      serviceFqdn,
 		Ordinal: "0",
 	}}
 }

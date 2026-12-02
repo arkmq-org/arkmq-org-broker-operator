@@ -44,6 +44,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -75,8 +76,8 @@ func mustTestKeyPairCNGinkgo(commonName string) (certPEM, keyPEM []byte) {
 
 var _ = Describe("broker controller unit", func() {
 
-	Context("repeated reconcile does not update stateful set", func() {
-		var deployed, requested *appsv1.StatefulSet
+	Context("repeated reconcile does not update deployment", func() {
+		var deployed, requested *appsv1.Deployment
 		var reconciler2 *BrokerReconcilerImpl
 
 		BeforeEach(func() {
@@ -108,13 +109,13 @@ var _ = Describe("broker controller unit", func() {
 			namer := MakeNamersForBroker(cr)
 
 			reconciler1 := NewBrokerReconcilerImpl(cr, r, ctrl.Log)
-			firstPTS, err := reconciler1.PodTemplateSpecForCR(cr, *namer, &appsv1.StatefulSet{}, localClient)
+			firstPTS, err := reconciler1.PodTemplateSpecForCR(cr, *namer, &appsv1.Deployment{}, localClient)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(firstPTS.Spec.InitContainers).To(HaveLen(1), "should have one sidecar init container")
 
-			deployed = &appsv1.StatefulSet{
+			deployed = &appsv1.Deployment{
 				ObjectMeta: v1.ObjectMeta{Name: namer.SsNameBuilder.Name(), Namespace: ns},
-				Spec:       appsv1.StatefulSetSpec{Template: *firstPTS},
+				Spec:       appsv1.DeploymentSpec{Template: *firstPTS},
 			}
 
 			applyServerSideDefaults := func(containers []corev1.Container) {
@@ -139,9 +140,9 @@ var _ = Describe("broker controller unit", func() {
 			secondPTS, err := reconciler2.PodTemplateSpecForCR(cr, *namer, currentClone, localClient)
 			Expect(err).NotTo(HaveOccurred())
 
-			requested = &appsv1.StatefulSet{
+			requested = &appsv1.Deployment{
 				ObjectMeta: v1.ObjectMeta{Name: namer.SsNameBuilder.Name(), Namespace: ns},
-				Spec:       appsv1.StatefulSetSpec{Template: *secondPTS},
+				Spec:       appsv1.DeploymentSpec{Template: *secondPTS},
 			}
 		})
 
@@ -168,10 +169,10 @@ var _ = Describe("broker controller unit", func() {
 		It("CompareMetaAndSpec should detect no change on repeated reconcile", Label(unitLabel), func() {
 			isEqual := reconciler2.CompareMetaAndSpec(deployed, requested)
 			Expect(isEqual).To(BeTrue(),
-				"repeated reconcile should not detect changes in the StatefulSet; "+
+				"repeated reconcile should not detect changes in the Deployment; "+
 					"the sidecar init container is rebuilt from scratch each reconcile, losing "+
 					"server-side applied defaults (TerminationMessagePath, TerminationMessagePolicy, "+
-					"ImagePullPolicy), which causes a false diff and unnecessary StatefulSet update")
+					"ImagePullPolicy), which causes a false diff and unnecessary Deployment update")
 		})
 	})
 
@@ -351,26 +352,35 @@ var _ = Describe("broker controller unit", func() {
 		_ = appsv1.AddToScheme(s)
 		_ = v1beta2.SchemeBuilder.AddToScheme(s)
 
-		ss := &appsv1.StatefulSet{
+		dep := &appsv1.Deployment{
 			ObjectMeta: v1.ObjectMeta{
-				Name:      "my-broker-ss",
+				Name:      "my-broker",
 				Namespace: "test-ns",
 				OwnerReferences: []v1.OwnerReference{
 					{Kind: "Broker", Name: "my-broker", APIVersion: "broker.arkmq.org/v1beta2"},
 				},
 			},
 		}
-		pod := &corev1.Pod{
+		rs := &appsv1.ReplicaSet{
 			ObjectMeta: v1.ObjectMeta{
-				Name:      "my-broker-ss-0",
+				Name:      "my-broker-abc123",
 				Namespace: "test-ns",
 				OwnerReferences: []v1.OwnerReference{
-					{Kind: "StatefulSet", Name: "my-broker-ss", APIVersion: "apps/v1"},
+					{Kind: "Deployment", Name: "my-broker", APIVersion: "apps/v1"},
+				},
+			},
+		}
+		pod := &corev1.Pod{
+			ObjectMeta: v1.ObjectMeta{
+				Name:      "my-broker-abc123-xyz",
+				Namespace: "test-ns",
+				OwnerReferences: []v1.OwnerReference{
+					{Kind: "ReplicaSet", Name: "my-broker-abc123", APIVersion: "apps/v1"},
 				},
 			},
 		}
 
-		fakeClient := fake.NewClientBuilder().WithScheme(s).WithObjects(ss).Build()
+		fakeClient := fake.NewClientBuilder().WithScheme(s).WithObjects(dep, rs).Build()
 		r := &BrokerReconciler{Client: fakeClient, Scheme: s}
 
 		requests := r.mapPodToBrokerCR(context.TODO(), pod)
@@ -383,23 +393,32 @@ var _ = Describe("broker controller unit", func() {
 		s := scheme.Scheme
 		_ = appsv1.AddToScheme(s)
 
-		ss := &appsv1.StatefulSet{
+		dep := &appsv1.Deployment{
 			ObjectMeta: v1.ObjectMeta{
-				Name:      "my-broker-ss",
+				Name:      "my-broker",
 				Namespace: "test-ns",
+			},
+		}
+		rs := &appsv1.ReplicaSet{
+			ObjectMeta: v1.ObjectMeta{
+				Name:      "my-broker-abc123",
+				Namespace: "test-ns",
+				OwnerReferences: []v1.OwnerReference{
+					{Kind: "Deployment", Name: "my-broker", APIVersion: "apps/v1"},
+				},
 			},
 		}
 		pod := &corev1.Pod{
 			ObjectMeta: v1.ObjectMeta{
-				Name:      "my-broker-ss-0",
+				Name:      "my-broker-abc123-xyz",
 				Namespace: "test-ns",
 				OwnerReferences: []v1.OwnerReference{
-					{Kind: "StatefulSet", Name: "my-broker-ss", APIVersion: "apps/v1"},
+					{Kind: "ReplicaSet", Name: "my-broker-abc123", APIVersion: "apps/v1"},
 				},
 			},
 		}
 
-		fakeClient := fake.NewClientBuilder().WithScheme(s).WithObjects(ss).Build()
+		fakeClient := fake.NewClientBuilder().WithScheme(s).WithObjects(dep, rs).Build()
 		r := &BrokerReconciler{Client: fakeClient, Scheme: s}
 
 		requests := r.mapPodToBrokerCR(context.TODO(), pod)
@@ -556,7 +575,7 @@ var _ = Describe("broker controller unit", func() {
 			namer := MakeNamersForBroker(cr)
 
 			var err error
-			pts, err = reconciler.PodTemplateSpecForCR(cr, *namer, &appsv1.StatefulSet{}, localClient)
+			pts, err = reconciler.PodTemplateSpecForCR(cr, *namer, &appsv1.Deployment{}, localClient)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(pts).NotTo(BeNil())
 		})
@@ -1022,6 +1041,103 @@ var _ = Describe("broker controller unit", func() {
 			}
 			Expect(equalObjectMeta(deployed, requested)).To(BeFalse(),
 				"deployed has finalizer but requested does not")
+		})
+	})
+
+	Context("PVC lifecycle", func() {
+		var (
+			localClient client.Client
+			reconciler  *BrokerReconcilerImpl
+			namer       *common.Namers
+			cr          *v1beta2.Broker
+			ns          string
+		)
+
+		BeforeEach(func() {
+			ns = "test"
+			cr = &v1beta2.Broker{
+				ObjectMeta: v1.ObjectMeta{Name: "my-broker", Namespace: ns, UID: "test-uid"},
+			}
+			localClient = fake.NewClientBuilder().Build()
+			r := NewBrokerReconciler(&NillCluster{}, ctrl.Log, isOpenshift)
+			reconciler = NewBrokerReconcilerImpl(cr, r, ctrl.Log)
+			namer = MakeNamersForBroker(cr)
+		})
+
+		It("creates a PVC when persistence is enabled", Label(unitLabel), func() {
+			cr.Spec.PersistenceEnabled = true
+
+			err := reconciler.EnsurePersistentVolumeClaims(cr, *namer, localClient)
+			Expect(err).NotTo(HaveOccurred())
+
+			pvc := &corev1.PersistentVolumeClaim{}
+			err = localClient.Get(context.TODO(), types.NamespacedName{Name: cr.Name, Namespace: ns}, pvc)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(pvc.Spec.AccessModes).To(Equal([]corev1.PersistentVolumeAccessMode{"ReadWriteOnce"}))
+			Expect(pvc.Spec.Resources.Requests.Storage().String()).To(Equal("2Gi"))
+		})
+
+		It("applies custom storage size and class", Label(unitLabel), func() {
+			cr.Spec.PersistenceEnabled = true
+			cr.Spec.Storage.Size = "10Gi"
+			cr.Spec.Storage.StorageClassName = "fast-ssd"
+
+			err := reconciler.EnsurePersistentVolumeClaims(cr, *namer, localClient)
+			Expect(err).NotTo(HaveOccurred())
+
+			pvc := &corev1.PersistentVolumeClaim{}
+			err = localClient.Get(context.TODO(), types.NamespacedName{Name: cr.Name, Namespace: ns}, pvc)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(pvc.Spec.Resources.Requests.Storage().String()).To(Equal("10Gi"))
+			Expect(*pvc.Spec.StorageClassName).To(Equal("fast-ssd"))
+		})
+
+		It("does not create a PVC when persistence is disabled", Label(unitLabel), func() {
+			cr.Spec.PersistenceEnabled = false
+
+			err := reconciler.EnsurePersistentVolumeClaims(cr, *namer, localClient)
+			Expect(err).NotTo(HaveOccurred())
+
+			pvc := &corev1.PersistentVolumeClaim{}
+			err = localClient.Get(context.TODO(), types.NamespacedName{Name: cr.Name, Namespace: ns}, pvc)
+			Expect(err).To(HaveOccurred())
+		})
+
+		It("is idempotent — second call does not error", Label(unitLabel), func() {
+			cr.Spec.PersistenceEnabled = true
+
+			Expect(reconciler.EnsurePersistentVolumeClaims(cr, *namer, localClient)).To(Succeed())
+			Expect(reconciler.EnsurePersistentVolumeClaims(cr, *namer, localClient)).To(Succeed())
+		})
+
+		It("PVC has no owner reference — survives CR deletion", Label(unitLabel), func() {
+			cr.Spec.PersistenceEnabled = true
+
+			Expect(reconciler.EnsurePersistentVolumeClaims(cr, *namer, localClient)).To(Succeed())
+
+			pvc := &corev1.PersistentVolumeClaim{}
+			Expect(localClient.Get(context.TODO(), types.NamespacedName{Name: cr.Name, Namespace: ns}, pvc)).To(Succeed())
+			Expect(pvc.OwnerReferences).To(BeEmpty(), "PVC must have no owner references to survive CR deletion")
+		})
+
+		It("creates extra volume claim templates", Label(unitLabel), func() {
+			cr.Spec.ExtraVolumeClaimTemplates = []v1beta2.VolumeClaimTemplate{{
+				ObjectMeta: v1beta2.ObjectMeta{Name: "extra-data"},
+				Spec: corev1.PersistentVolumeClaimSpec{
+					AccessModes: []corev1.PersistentVolumeAccessMode{"ReadWriteOnce"},
+					Resources: corev1.VolumeResourceRequirements{
+						Requests: corev1.ResourceList{
+							corev1.ResourceStorage: resource.MustParse("5Gi"),
+						},
+					},
+				},
+			}}
+
+			Expect(reconciler.EnsurePersistentVolumeClaims(cr, *namer, localClient)).To(Succeed())
+
+			pvc := &corev1.PersistentVolumeClaim{}
+			Expect(localClient.Get(context.TODO(), types.NamespacedName{Name: "extra-data", Namespace: ns}, pvc)).To(Succeed())
+			Expect(pvc.Spec.Resources.Requests.Storage().String()).To(Equal("5Gi"))
 		})
 	})
 })

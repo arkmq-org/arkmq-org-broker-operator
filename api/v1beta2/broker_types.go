@@ -179,9 +179,9 @@ type BrokerStatus struct {
 //+operator-sdk:csv:customresourcedefinitions:resources={{"Service", "v1"}}
 //+operator-sdk:csv:customresourcedefinitions:resources={{"Secret", "v1"}}
 //+operator-sdk:csv:customresourcedefinitions:resources={{"ConfigMap", "v1"}}
-//+operator-sdk:csv:customresourcedefinitions:resources={{"StatefulSet", "apps/v1"}}
+//+operator-sdk:csv:customresourcedefinitions:resources={{"Deployment", "apps/v1"}}
 
-// A stateful deployment of one or more brokers
+// A deployment of a single broker
 // +operator-sdk:csv:customresourcedefinitions:displayName="Broker"
 type Broker struct {
 	metav1.TypeMeta   `json:",inline"`
