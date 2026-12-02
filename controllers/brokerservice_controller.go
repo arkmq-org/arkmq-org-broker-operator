@@ -1594,6 +1594,9 @@ func (reconciler *BrokerServiceInstanceReconciler) processControlPlaneSecret(bro
 		return nil, err
 	}
 
+	flows, addresses := serviceTopology(validApps)
+	servicemetrics.SetServiceTopology(reconciler.instance.Name, reconciler.instance.Namespace, brokerCr.Name, flows, addresses)
+
 	var desired *corev1.Secret
 	obj := reconciler.CloneOfDeployed(reflect.TypeOf(corev1.Secret{}), resourceName.Name)
 	if obj != nil {
