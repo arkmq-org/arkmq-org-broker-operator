@@ -103,7 +103,7 @@ data:
             "uid": "${team}"
           },
           "gridPos": {
-            "h": 18,
+            "h": 13,
             "w": 24,
             "x": 0,
             "y": 0
@@ -133,15 +133,26 @@ data:
             }
           ],
           "fieldConfig": {
-            "defaults": {
-              "links": [
-                {
-                  "title": "Numbers in ${__data.fields.detail__owner}",
-                  "url": "/d/acme-topology?var-team=${team}&var-numbers=${__data.fields.detail__owner}"
-                }
-              ]
-            },
-            "overrides": []
+            "defaults": {},
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "detail__owner"
+                },
+                "properties": [
+                  {
+                    "id": "links",
+                    "value": [
+                      {
+                        "title": "Numbers in ${__data.fields.detail__owner}",
+                        "url": "/d/acme-topology?var-team=${team}&var-numbers=${__data.fields.detail__owner}"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
           },
           "transformations": [
             {
@@ -168,10 +179,10 @@ data:
             "uid": "${numbers}"
           },
           "gridPos": {
-            "h": 10,
+            "h": 7,
             "w": 8,
             "x": 0,
-            "y": 18
+            "y": 13
           },
           "targets": [
             {
@@ -208,10 +219,21 @@ data:
                 "excludeByName": {
                   "Time": true
                 },
+                "indexByName": {
+                  "queue": 0,
+                  "Value #depth": 1,
+                  "Value #consumers": 2,
+                  "brokerapp": 3,
+                  "address": 4,
+                  "broker": 5
+                },
                 "renameByName": {
+                  "queue": "Queue",
                   "Value #depth": "Messages",
                   "Value #consumers": "Consumers",
-                  "brokerapp": "Owner app"
+                  "brokerapp": "Owner app",
+                  "address": "Address",
+                  "broker": "Broker"
                 }
               }
             }
@@ -230,7 +252,7 @@ data:
             "h": 10,
             "w": 24,
             "x": 0,
-            "y": 28
+            "y": 20
           },
           "targets": [
             {

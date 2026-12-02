@@ -3412,6 +3412,16 @@ platform, Topology seen from acme-platform: capture matcher notifier registry-sy
 alice, Topology seen from acme-enroll: capture matcher scorer
 ```
 
+![The platform user, Topology seen from acme-platform: the whole of core-prd, each node naming the namespace its numbers are filed in, and those numbers in one table per team](assets/images/topology-platform.png)
+
+![Alice, Topology seen from acme-enroll: her two apps and Bob's matcher draining her IDENT.REQUEST; the table she picks for acme-ident is a 403](assets/images/topology-alice.png)
+
+![Alice clicks matcher: the node names acme-ident as the namespace of its numbers, and links there](assets/images/topology-alice-link.png)
+
+![Bob, Topology seen from acme-ident: from the IDENT.REQUEST he drains to both subscriptions of his IDENT.RESULTS, Carol's included](assets/images/topology-bob.png)
+
+![Carol, Topology seen from acme-notify: her subscription of Bob's topic, and her app](assets/images/topology-carol.png)
+
 ### Carol restarts her consumer
 
 ```bash {"stage":"metrics", "label":"log in as carol", "runtime":"bash"}
