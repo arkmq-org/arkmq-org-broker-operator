@@ -344,9 +344,7 @@ func generateBrokerCRSpec(namespace string) brokerv1beta2.Broker {
 			Name:      NextSpecResourceName(),
 			Namespace: namespace,
 		},
-		Spec: brokerv1beta2.BrokerSpec{
-			ReadinessProbe: &corev1.Probe{InitialDelaySeconds: 1, PeriodSeconds: 3},
-		},
+		Spec: brokerv1beta2.BrokerSpec{},
 	}
 }
 
@@ -946,6 +944,18 @@ func DeployCustomPVC(name string, targetNamespace string, customFunc func(candid
 
 func WaitForPod(crName string) {
 	WaitForPods(crName, 0)
+}
+
+func WaitForBrokerPod(crName string) {
+	depKey := types.NamespacedName{Name: crName, Namespace: defaultNamespace}
+	Eventually(func(g Gomega) {
+		dep := &appsv1.Deployment{}
+		g.Expect(k8sClient.Get(ctx, depKey, dep)).Should(Succeed())
+		if verbose {
+			fmt.Printf("deployment %s: ready=%d/%d\n", crName, dep.Status.ReadyReplicas, *dep.Spec.Replicas)
+		}
+		g.Expect(dep.Status.ReadyReplicas).Should(BeNumerically(">=", 1))
+	}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 }
 
 func WaitForPods(crName string, iPods ...int32) {

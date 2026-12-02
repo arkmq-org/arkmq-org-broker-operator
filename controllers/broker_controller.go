@@ -476,7 +476,7 @@ func (reconciler *BrokerReconcilerImpl) applyNetworkPolicy(customResource *v1bet
 		existingNP = existing.(*netv1.NetworkPolicy)
 	}
 
-	desired := networkpolicies.NewNetworkPolicy(existingNP, customResource.Name, customResource.Namespace, true, nil)
+	desired := networkpolicies.NewNetworkPolicy(existingNP, customResource.Name, customResource.Namespace, selectors.BrokerLabels(customResource.Name), true, nil)
 
 	reconciler.trackDesired(desired)
 }
@@ -1104,23 +1104,11 @@ func (reconciler *BrokerReconcilerImpl) configureReadinessProbe(container *corev
 	}
 
 	if probeFromCr != nil {
-		conditionallyApplyValuesToPreserveDefaults(readinessProbe, probeFromCr)
-		if probeFromCr.GRPC == nil && probeFromCr.Exec == nil && probeFromCr.HTTPGet == nil && probeFromCr.TCPSocket == nil {
-			reconciler.log.V(2).Info("Adding default handler to user provided readiness Probe")
-
-			// respect existing command where already deployed
-			if readinessProbe.Exec != nil && reflect.DeepEqual(readinessProbe.Exec.Command, command) {
-				// leave it be so we don't force a reconcile
-			} else {
-				// upgrade to betterCommand!
-				readinessProbe.ProbeHandler = corev1.ProbeHandler{
-					Exec: &corev1.ExecAction{
-						Command: betterCommand,
-					},
-				}
-			}
-		} else {
+		if probeFromCr.GRPC != nil || probeFromCr.Exec != nil || probeFromCr.HTTPGet != nil || probeFromCr.TCPSocket != nil {
+			conditionallyApplyValuesToPreserveDefaults(readinessProbe, probeFromCr)
 			readinessProbe.ProbeHandler = probeFromCr.ProbeHandler
+		} else {
+			readinessProbe = nil
 		}
 	} else {
 		readinessProbe = nil
@@ -1527,8 +1515,8 @@ func (reconciler *BrokerReconcilerImpl) AssertBrokerImageVersion(cr *v1beta2.Bro
 	statusError := reconciler.CheckStatus(cr, client, func(brokerStatus *brokerStatus, jk *jolokia_client.JkInfo) ArtemisError {
 
 		if brokerStatus.ServerStatus.Version != resolvedFullVersion {
-			err := errors.Errorf("broker version non aligned on pod %s-%s, the detected version [%s] doesn't match the spec.version [%s] resolved as [%s]",
-				cr.Name, jk.Ordinal, brokerStatus.ServerStatus.Version, cr.Spec.Version, resolvedFullVersion)
+			err := errors.Errorf("broker version non aligned on pod %s, the detected version [%s] doesn't match the spec.version [%s] resolved as [%s]",
+				cr.Name, brokerStatus.ServerStatus.Version, cr.Spec.Version, resolvedFullVersion)
 			reqLogger.V(1).Info(err.Error(), "status", brokerStatus, "tracked", cr.Spec.Version)
 			return NewVersionMismatchError(err)
 		}
@@ -1633,22 +1621,22 @@ func (reconciler *BrokerReconcilerImpl) checkProjectionStatus(cr *v1beta2.Broker
 			}
 
 			if current.Alder32 == "" && current.FileAlder32 == "" {
-				err = errors.Errorf("out of sync on pod %s-%s, property file %s has an empty checksum",
-					cr.Name, jk.Ordinal, name)
+				err = errors.Errorf("out of sync on pod %s, property file %s has an empty checksum",
+					cr.Name, name)
 				reqLogger.V(1).Info(err.Error(), "status", brokerStatus, "tracked", secretProjection)
 				return NewStatusOutOfSyncError(err)
 			}
 
 			if current.FileAlder32 != "" {
 				if file.FileAlder32 != current.FileAlder32 {
-					err = errors.Errorf("out of sync on pod %s-%s, mismatched file checksum on property file %s, expected: %s, current: %s. A delay can occur before a volume mount projection is refreshed.",
-						cr.Name, jk.Ordinal, name, file.FileAlder32, current.FileAlder32)
+					err = errors.Errorf("out of sync on pod %s, mismatched file checksum on property file %s, expected: %s, current: %s. A delay can occur before a volume mount projection is refreshed.",
+						cr.Name, name, file.FileAlder32, current.FileAlder32)
 					reqLogger.V(1).Info(err.Error(), "status", brokerStatus, "tracked", secretProjection)
 					return NewStatusOutOfSyncError(err)
 				}
 			} else if file.Alder32 != current.Alder32 {
-				err = errors.Errorf("out of sync on pod %s-%s, mismatched checksum on property file %s, expected: %s, current: %s. A delay can occur before a volume mount projection is refreshed.",
-					cr.Name, jk.Ordinal, name, file.Alder32, current.Alder32)
+				err = errors.Errorf("out of sync on pod %s, mismatched checksum on property file %s, expected: %s, current: %s. A delay can occur before a volume mount projection is refreshed.",
+					cr.Name, name, file.Alder32, current.Alder32)
 				reqLogger.V(1).Info(err.Error(), "status", brokerStatus, "tracked", secretProjection)
 				return NewStatusOutOfSyncError(err)
 			}
@@ -1657,7 +1645,7 @@ func (reconciler *BrokerReconcilerImpl) checkProjectionStatus(cr *v1beta2.Broker
 			if len(current.ApplyErrors) > 0 {
 				// some props did not apply for k
 				if applyError == nil {
-					applyError = NewInSyncWithError(secretProjection, fmt.Sprintf("%s-%s", cr.Name, jk.Ordinal))
+					applyError = NewInSyncWithError(secretProjection, cr.Name)
 				}
 				applyError.ErrorApplyDetail(name, marshallApplyErrors(current.ApplyErrors))
 			}
@@ -1674,11 +1662,11 @@ func (reconciler *BrokerReconcilerImpl) checkProjectionStatus(cr *v1beta2.Broker
 			sort.Strings(missingKeys)
 
 			if strings.HasSuffix(secretProjection.Name, jaasConfigSuffix) {
-				err = errors.Errorf("out of sync on pod %s-%s, property files are not visible on the broker: %v. Reloadable JAAS LoginModule property files are only visible after the first login attempt that references them. If the property files are for a third party LoginModule or not reloadable, prefix the property file names with an underscore to exclude them from this condition",
-					cr.Name, jk.Ordinal, missingKeys)
+				err = errors.Errorf("out of sync on pod %s, property files are not visible on the broker: %v. Reloadable JAAS LoginModule property files are only visible after the first login attempt that references them. If the property files are for a third party LoginModule or not reloadable, prefix the property file names with an underscore to exclude them from this condition",
+					cr.Name, missingKeys)
 			} else {
-				err = errors.Errorf("out of sync on pod %s-%s, configuration property files are not visible on the broker: %v. A delay can occur before a volume mount projection is refreshed.",
-					cr.Name, jk.Ordinal, missingKeys)
+				err = errors.Errorf("out of sync on pod %s, configuration property files are not visible on the broker: %v. A delay can occur before a volume mount projection is refreshed.",
+					cr.Name, missingKeys)
 			}
 			reqLogger.V(1).Info(err.Error(), "status", brokerStatus, "tracked", secretProjection)
 			return NewStatusOutOfSyncMissingKeyError(err)
@@ -1974,7 +1962,6 @@ func MakeNamersForBroker(customResource *v1beta2.Broker) *common.Namers {
 	newNamers := common.Namers{
 		SsGlobalName:                  "",
 		SsNameBuilder:                 namer.NamerData{},
-		SvcHeadlessNameBuilder:        namer.NamerData{},
 		SvcPingNameBuilder:            namer.NamerData{},
 		PodsNameBuilder:               namer.NamerData{},
 		SecretsCredentialsNameBuilder: namer.NamerData{},
@@ -2038,6 +2025,9 @@ func (reconciler *BrokerReconcilerImpl) ensureSidecarConfig(client rtclient.Clie
 		}
 	}
 
+	// The sidecar only patches its own pod ($POD_NAME via downward API).
+	// ResourceNames can't scope this because Deployment pod names are random
+	// and change on every restart — the Role must exist before the pod starts.
 	role := &rbacv1.Role{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            sidecarName,

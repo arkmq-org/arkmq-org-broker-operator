@@ -567,7 +567,8 @@ func (reconciler *BrokerClusterReconcilerImpl) applyNetworkPolicy(customResource
 	for _, a := range customResource.Spec.Acceptors {
 		acceptorPorts = append(acceptorPorts, a.Port)
 	}
-	desired := networkpolicies.NewNetworkPolicy(existingNP, customResource.Name, customResource.Namespace, restricted, acceptorPorts)
+	podLabels := map[string]string{selectors.LabelActiveMQArtemisKey: customResource.Name}
+	desired := networkpolicies.NewNetworkPolicy(existingNP, customResource.Name, customResource.Namespace, podLabels, restricted, acceptorPorts)
 
 	reconciler.trackDesired(desired)
 }

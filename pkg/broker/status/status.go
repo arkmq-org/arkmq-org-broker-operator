@@ -12,7 +12,6 @@ import (
 	"github.com/RHsyseng/operator-utils/pkg/resource/read"
 	v1beta2 "github.com/arkmq-org/arkmq-org-broker-operator/v2/api/v1beta2"
 	brokerversion "github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/broker/version"
-	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/utils/channels"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/utils/common"
 	"github.com/go-logr/logr"
 	routev1 "github.com/openshift/api/route/v1"
@@ -27,8 +26,6 @@ import (
 
 	policyv1 "k8s.io/api/policy/v1"
 )
-
-var lastStatusMap map[types.NamespacedName]olm.DeploymentStatus = make(map[types.NamespacedName]olm.DeploymentStatus)
 
 func ProcessStatus(cr *v1beta2.Broker, client rtclient.Client, namespacedName types.NamespacedName, namer common.Namers, reconcileError error, logger logr.Logger) {
 
@@ -101,36 +98,27 @@ func updatePodStatus(client rtclient.Client, namespacedName types.NamespacedName
 	logger.V(1).Info("Getting status for pods")
 
 	var status olm.DeploymentStatus
-	var lastStatus olm.DeploymentStatus
-
-	lastStatusExist := false
-	if lastStatus, lastStatusExist = lastStatusMap[namespacedName]; !lastStatusExist {
-		logger.V(2).Info("Creating lastStatus for new CR", "name", namespacedName)
-		lastStatus = olm.DeploymentStatus{}
-		lastStatusMap[namespacedName] = lastStatus
-	}
 
 	depFound := &appsv1.Deployment{}
 	err := client.Get(context.TODO(), namespacedName, depFound)
 	if err == nil {
 		podName := findPodNameForDeployment(client, depFound, logger)
-		if depFound.Status.ReadyReplicas == 0 {
-			status = olm.DeploymentStatus{Starting: []string{podName}}
-		} else {
-			status = olm.DeploymentStatus{Ready: []string{podName}}
+		if podName != "" {
+			if depFound.Status.ReadyReplicas == 0 {
+				status = olm.DeploymentStatus{Starting: []string{podName}}
+			} else {
+				status = olm.DeploymentStatus{Ready: []string{podName}}
+			}
 		}
 	}
-
-	if len(status.Ready) == 1 && len(lastStatus.Ready) == 0 {
-		logger.V(1).Info("Notifying address controller", "new ready", status.Ready[0])
-		channels.AddressListeningCh <- types.NamespacedName{Namespace: namespacedName.Namespace, Name: status.Ready[0]}
-	}
-	lastStatusMap[namespacedName] = status
 
 	return status
 }
 
 func findPodNameForDeployment(client rtclient.Client, dep *appsv1.Deployment, logger logr.Logger) string {
+	if dep.Spec.Selector == nil {
+		return ""
+	}
 	podList := &corev1.PodList{}
 	labels := dep.Spec.Selector.MatchLabels
 	listOpts := []rtclient.ListOption{
@@ -139,7 +127,7 @@ func findPodNameForDeployment(client rtclient.Client, dep *appsv1.Deployment, lo
 	}
 	if err := client.List(context.TODO(), podList, listOpts...); err != nil {
 		logger.V(1).Info("Failed to list pods for deployment", "name", dep.Name, "error", err)
-		return dep.Name
+		return ""
 	}
 	for i := range podList.Items {
 		pod := &podList.Items[i]
@@ -147,7 +135,7 @@ func findPodNameForDeployment(client rtclient.Client, dep *appsv1.Deployment, lo
 			return pod.Name
 		}
 	}
-	return dep.Name
+	return ""
 }
 
 func getValidCondition(cr *v1beta2.Broker) metav1.Condition {
