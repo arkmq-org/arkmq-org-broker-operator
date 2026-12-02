@@ -1788,6 +1788,28 @@ Open `${GRAFANA_URL}` now, sign in with Acme ID as `platform`, and keep the dash
 
 ![The button leads to Keycloak's Acme ID realm, where the four users sign in](assets/images/keycloak-login.png)
 
+### The topology: who talks to whom
+
+The broker's series describe queues. They do not say which app produces to an address or reads from it: that lives in the BrokerApps, and the operator, which binds them, exports it on its own metrics endpoint. Each app producing to or consuming from an address is one `brokerservice_flow_info` series; each address is one `brokerservice_address_info` series, carrying its owner's CEL gates as written. A flow concerns three parties, the service that carries it, the app that owns the address and the app that declares the flow, and the operator files it in each of their namespaces. The tenancy proxy then serves each user the part of the pipeline they are party to, the way it serves them their queues. The [design](../../design/pipeline-topology-metrics.md) covers the choices behind it.
+
+The operator runs in `default`. A ServiceMonitor there scrapes it with `honorLabels`, which keeps each series in the namespace the operator filed it in rather than the operator's own. The `Acme ID - Topology` dashboard draws one graph per BrokerService from these series, and no numbers on it: a queue's numbers are filed once, in its owner's namespace, so the tables under the graph show them per namespace the viewer may read, and each node names that namespace.
+
+```bash {"stage":"observability", "label":"scrape the operator and load the topology dashboard", "rootdir":"$initial_dir", "runtime":"bash"}
+kubectl apply -f docs/tutorials/acme-identity-pipeline/assets/operator-metrics-scrape.yaml
+kubectl apply -f docs/tutorials/acme-identity-pipeline/assets/acme-topology-dashboard-configmap.yaml
+timeout 180 bash -c "until kubectl get --raw '/api/v1/namespaces/acme-platform/services/prometheus-kube-prometheus-prometheus:9090/proxy/api/v1/targets?state=active' | jq -e '.data.activeTargets[] | select(.labels.job == \"arkmq-org-broker-operator-metrics\" and .health == \"up\")' >/dev/null; do sleep 5; done"
+echo "Prometheus scrapes the operator: job arkmq-org-broker-operator-metrics is up"
+timeout 180 bash -c "until curl -sf -u admin:${GRAFANA_PASSWORD} '${GRAFANA_URL}/api/dashboards/uid/acme-topology' >/dev/null; do sleep 5; done"
+echo "dashboard 'Acme ID - Topology' loaded"
+```
+```shell markdown_runner
+service/arkmq-org-broker-operator-metrics created
+servicemonitor.monitoring.coreos.com/arkmq-org-broker-operator created
+configmap/acme-topology-dashboard created
+Prometheus scrapes the operator: job arkmq-org-broker-operator-metrics is up
+dashboard 'Acme ID - Topology' loaded
+```
+
 ---
 
 ## 7. Act 1 — Platform: Messaging as a Service (R1)
@@ -3373,6 +3395,23 @@ platform, Broker memory: core-prd-ss-0 core-sim-ss-0
 
 ![The platform user, Team = acme-platform: the Broker memory row answers, working set of both brokers under their 1 GiB limit](assets/images/platform-broker-memory.png)
 
+### The topology, as each team sees it
+
+The `Acme ID - Topology` dashboard asks the same proxy for the flows of `core-prd`. The platform gets the whole service. Alice gets her two apps and Bob's `matcher`, which drains her `IDENT.REQUEST`: she owns the address, so she sees who reads from it, and not what Bob does next. `notifier` is still on the platform's graph although Carol scaled it down: the graph draws what the operator bound, the tables under it what is running.
+
+```bash {"stage":"metrics", "label":"topology team by team", "runtime":"bash"}
+flows='{"from":"now-5m","to":"now","queries":[{"refId":"A","datasource":{"uid":"__DS__"},"expr":"count by (app) (brokerservice_flow_info{service=\"core-prd\"})","instant":true}]}'
+topology() { curl -s -b "${ACME_WORK}/grafana-cookies-$1" -H 'Content-Type: application/json' "${GRAFANA_URL}/api/ds/query" -d "${flows//__DS__/$2}" | jq -r '[.results.A.frames[].schema.fields[] | .labels.app // empty] | sort | join(" ")'; }
+echo "platform, Topology seen from acme-platform: $(topology platform acme-platform)"
+test "$(topology platform acme-platform)" = "capture matcher notifier registry-sync scorer"
+echo "alice, Topology seen from acme-enroll: $(topology alice acme-enroll)"
+test "$(topology alice acme-enroll)" = "capture matcher scorer"
+```
+```shell markdown_runner
+platform, Topology seen from acme-platform: capture matcher notifier registry-sync scorer
+alice, Topology seen from acme-enroll: capture matcher scorer
+```
+
 ### Carol restarts her consumer
 
 ```bash {"stage":"metrics", "label":"log in as carol", "runtime":"bash"}
@@ -3411,7 +3450,7 @@ notifier backlog drained: 0
 
 ![Carol restarts notifier: one consumer again, and the backlog draining](assets/images/carol-notify-drain.png)
 
-The whole act used nothing but the metrics the brokers already export, one Prometheus, and two small proxies. No team configured a scrape, an alert rule, or a dashboard; the platform wrote one dashboard for itself.
+The whole act used nothing but the metrics the brokers and the operator export, one Prometheus, and two small proxies. No team configured a scrape, an alert rule, or a dashboard; the platform wrote two dashboards for itself.
 
 ```bash {"stage":"metrics", "label":"back to the cluster admin", "runtime":"bash"}
 kubectl config use-context acme-identity-pipeline

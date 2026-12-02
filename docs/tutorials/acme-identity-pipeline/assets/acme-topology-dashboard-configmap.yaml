@@ -1,0 +1,267 @@
+# Topology dashboard for the Acme tutorial. The operator files each flow of a BrokerService
+# in the namespaces of the service, the address owner and the declaring app; the graph,
+# one per BrokerService, reads them through the viewer's datasource. Numbers are not on
+# the graph: they are filed once, in the owner's namespace, and shown per namespace below it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: acme-topology-dashboard
+  namespace: acme-platform
+  labels:
+    grafana_dashboard: '1'
+data:
+  acme-topology.json: |
+    {
+      "title": "Acme ID - Topology",
+      "uid": "acme-topology",
+      "tags": [
+        "acme",
+        "arkmq",
+        "brokerservice"
+      ],
+      "editable": true,
+      "time": {
+        "from": "now-15m",
+        "to": "now"
+      },
+      "refresh": "10s",
+      "schemaVersion": 39,
+      "templating": {
+        "list": [
+          {
+            "name": "team",
+            "label": "Topology seen from",
+            "type": "datasource",
+            "query": "prometheus",
+            "regex": "/^acme-/",
+            "refresh": 1,
+            "current": {
+              "selected": true,
+              "text": "acme-platform",
+              "value": "acme-platform"
+            }
+          },
+          {
+            "name": "numbers",
+            "label": "Numbers from",
+            "type": "datasource",
+            "query": "prometheus",
+            "regex": "/^acme-/",
+            "refresh": 1,
+            "multi": true,
+            "includeAll": false,
+            "current": {
+              "selected": true,
+              "text": [
+                "acme-enroll"
+              ],
+              "value": [
+                "acme-enroll"
+              ]
+            }
+          },
+          {
+            "name": "service",
+            "label": "BrokerService",
+            "type": "query",
+            "datasource": {
+              "type": "prometheus",
+              "uid": "${team}"
+            },
+            "query": {
+              "qryType": 1,
+              "query": "label_values(brokerservice_flow_info, service)",
+              "refId": "PrometheusVariableQueryEditor-VariableQuery"
+            },
+            "definition": "label_values(brokerservice_flow_info, service)",
+            "refresh": 1,
+            "multi": true,
+            "includeAll": true,
+            "current": {
+              "selected": true,
+              "text": [
+                "All"
+              ],
+              "value": [
+                "$__all"
+              ]
+            },
+            "sort": 1
+          }
+        ]
+      },
+      "panels": [
+        {
+          "id": 1,
+          "type": "nodeGraph",
+          "title": "${service} seen from ${team}: topology only",
+          "repeat": "service",
+          "repeatDirection": "v",
+          "description": "Every flow is filed in the namespaces of its service, its address owner and its declaring app. No numbers here: a node's numbers live in its owner's namespace, see the panels below.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${team}"
+          },
+          "gridPos": {
+            "h": 18,
+            "w": 24,
+            "x": 0,
+            "y": 0
+          },
+          "targets": [
+            {
+              "refId": "nodes",
+              "expr": "group by (id, title, subtitle, detail__owner) (label_replace(label_replace(label_replace(label_join(brokerservice_flow_info{service=\"$service\"}, \"id\", \"/\", \"app_namespace\", \"app\"), \"title\", \"$1\", \"app\", \"(.*)\"), \"subtitle\", \"app in $1\", \"app_namespace\", \"(.*)\"), \"detail__owner\", \"$1\", \"app_namespace\", \"(.*)\")) or group by (id, title, subtitle, detail__owner) (label_replace(label_replace(label_replace(label_join((brokerservice_flow_info{service=\"$service\"} and on (broker, address) brokerservice_address_info{service=\"$service\", pub_sub=\"false\"}), \"id\", \"/\", \"broker\", \"address\", \"queue\"), \"title\", \"$1\", \"address\", \"(.*)\"), \"subtitle\", \"queue of $1\", \"owner_namespace\", \"(.*)\"), \"detail__owner\", \"$1\", \"owner_namespace\", \"(.*)\")) or group by (id, title, subtitle, detail__owner) (label_replace(label_replace(label_join(label_join((brokerservice_flow_info{service=\"$service\", role=\"consume\"} and on (broker, address) brokerservice_address_info{service=\"$service\", pub_sub=\"true\"}), \"id\", \"/\", \"broker\", \"address\", \"queue\"), \"title\", \"::\", \"address\", \"queue\"), \"subtitle\", \"subscription of $1\", \"app_namespace\", \"(.*)\"), \"detail__owner\", \"$1\", \"app_namespace\", \"(.*)\")) or group by (id, title, subtitle, detail__owner) (label_replace(label_replace(label_replace(label_join(brokerservice_address_info{service=\"$service\", pub_sub=\"true\"}, \"id\", \"/\", \"broker\", \"address\", \"nolabel\"), \"title\", \"$1\", \"address\", \"(.*)\"), \"subtitle\", \"topic of $1\", \"owner_namespace\", \"(.*)\"), \"detail__owner\", \"$1\", \"owner_namespace\", \"(.*)\"))",
+              "format": "table",
+              "instant": true,
+              "range": false,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${team}"
+              }
+            },
+            {
+              "refId": "edges",
+              "expr": "group by (id, source, target) (label_join(label_join(label_join(brokerservice_flow_info{service=\"$service\", role=\"produce\"}, \"source\", \"/\", \"app_namespace\", \"app\"), \"target\", \"/\", \"broker\", \"address\", \"queue\"), \"id\", \">\", \"source\", \"target\")) or group by (id, source, target) (label_join(label_join(label_join(brokerservice_flow_info{service=\"$service\", role=\"consume\"}, \"source\", \"/\", \"broker\", \"address\", \"queue\"), \"target\", \"/\", \"app_namespace\", \"app\"), \"id\", \">\", \"source\", \"target\")) or group by (id, source, target) (label_join(label_join(label_join((brokerservice_flow_info{service=\"$service\", role=\"consume\"} and on (broker, address) brokerservice_address_info{service=\"$service\", pub_sub=\"true\"}), \"source\", \"/\", \"broker\", \"address\", \"nolabel\"), \"target\", \"/\", \"broker\", \"address\", \"queue\"), \"id\", \">\", \"source\", \"target\"))",
+              "format": "table",
+              "instant": true,
+              "range": false,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${team}"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "links": [
+                {
+                  "title": "Numbers in ${__data.fields.detail__owner}",
+                  "url": "/d/acme-topology?var-team=${team}&var-numbers=${__data.fields.detail__owner}"
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "Value #nodes": true,
+                  "Value #edges": true
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "type": "table",
+          "title": "Queues filed in ${numbers}",
+          "repeat": "numbers",
+          "repeatDirection": "h",
+          "maxPerRow": 3,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${numbers}"
+          },
+          "gridPos": {
+            "h": 10,
+            "w": 8,
+            "x": 0,
+            "y": 18
+          },
+          "targets": [
+            {
+              "refId": "depth",
+              "expr": "max by (broker, address, queue, brokerapp) (broker_address_message_count{job=~\"core-.*-metrics\", brokerapp!=\"\"})",
+              "format": "table",
+              "instant": true,
+              "range": false,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${numbers}"
+              }
+            },
+            {
+              "refId": "consumers",
+              "expr": "max by (broker, address, queue, brokerapp) (broker_address_consumer_count{job=~\"core-.*-metrics\", brokerapp!=\"\"})",
+              "format": "table",
+              "instant": true,
+              "range": false,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${numbers}"
+              }
+            }
+          ],
+          "transformations": [
+            {
+              "id": "merge",
+              "options": {}
+            },
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true
+                },
+                "renameByName": {
+                  "Value #depth": "Messages",
+                  "Value #consumers": "Consumers",
+                  "brokerapp": "Owner app"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": 3,
+          "type": "table",
+          "title": "brokerservice_flow_info seen from ${team}",
+          "collapsed": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${team}"
+          },
+          "gridPos": {
+            "h": 10,
+            "w": 24,
+            "x": 0,
+            "y": 28
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "brokerservice_flow_info",
+              "format": "table",
+              "instant": true,
+              "range": false,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${team}"
+              }
+            }
+          ],
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "Value": true,
+                  "__name__": true,
+                  "job": true,
+                  "instance": true,
+                  "endpoint": true,
+                  "pod": true,
+                  "container": true
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
