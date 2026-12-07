@@ -210,6 +210,15 @@ var _ = Describe("BrokerService NetworkPolicy for child broker", Label("network-
 			g.Expect(ports).To(HaveLen(3), "restricted ports + app port")
 		}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
+		By("verifying ProvisionedApps status field is populated")
+		Eventually(func(g Gomega) {
+			g.Expect(k8sClient.Get(ctx, serviceKey, createdSvc)).Should(Succeed())
+			if verbose {
+				fmt.Printf("ProvisionedApps: %v\n", createdSvc.Status.ProvisionedApps)
+			}
+			g.Expect(createdSvc.Status.ProvisionedApps).Should(HaveLen(1))
+		}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
 		By("deleting the BrokerApp and verifying the port is removed from the NetworkPolicy")
 		Expect(k8sClient.Delete(ctx, &app)).Should(Succeed())
 
