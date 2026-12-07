@@ -1,4 +1,4 @@
-// Package brokervolumes provides shared volume and volume-mount definitions for Broker and BrokerCluster StatefulSets.
+// Package brokervolumes provides shared volume and volume-mount definitions for Broker Deployments and BrokerCluster StatefulSets.
 package brokervolumes
 
 import (

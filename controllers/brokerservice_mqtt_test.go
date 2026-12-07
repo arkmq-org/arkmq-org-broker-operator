@@ -133,7 +133,7 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
 				candidate.Spec.SecretName = sharedOperandCertName
 				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, common.ClusterDNSWildCard(serviceName, defaultNamespace)}
+				candidate.Spec.DNSNames = []string{serviceName, common.ServiceFQDNS(serviceName, defaultNamespace)}
 				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
@@ -367,7 +367,7 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
 			By("scraping prometheus metrics")
-			serverName := common.OrdinalFQDNS(serviceName, defaultNamespace, 0)
+			serverName := common.ServiceFQDNS(serviceName, defaultNamespace)
 
 			Eventually(func(g Gomega) {
 				bodyStr := scrapeMetrics(g, serverName, operatorClientCert)
@@ -429,7 +429,7 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
 				candidate.Spec.SecretName = sharedOperandCertName
 				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, common.ClusterDNSWildCard(serviceName, defaultNamespace)}
+				candidate.Spec.DNSNames = []string{serviceName, common.ServiceFQDNS(serviceName, defaultNamespace)}
 				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
@@ -671,7 +671,7 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 			Expect(err).Should(BeNil())
 			Eventually(func() bool { return *betaReceived }, existingClusterTimeout, existingClusterInterval).Should(BeTrue())
 
-			serverName := common.OrdinalFQDNS(serviceName, defaultNamespace, 0)
+			serverName := common.ServiceFQDNS(serviceName, defaultNamespace)
 
 			// Same reason the connect retries: the owner labels only reach the
 			// metrics endpoint once the broker has reloaded its exporter config.

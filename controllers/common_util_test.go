@@ -344,9 +344,7 @@ func generateBrokerCRSpec(namespace string) brokerv1beta2.Broker {
 			Name:      NextSpecResourceName(),
 			Namespace: namespace,
 		},
-		Spec: brokerv1beta2.BrokerSpec{
-			ReadinessProbe: &corev1.Probe{InitialDelaySeconds: 1, PeriodSeconds: 3},
-		},
+		Spec: brokerv1beta2.BrokerSpec{},
 	}
 }
 
@@ -948,6 +946,18 @@ func WaitForPod(crName string) {
 	WaitForPods(crName, 0)
 }
 
+func WaitForBrokerPod(crName string) {
+	depKey := types.NamespacedName{Name: crName, Namespace: defaultNamespace}
+	Eventually(func(g Gomega) {
+		dep := &appsv1.Deployment{}
+		g.Expect(k8sClient.Get(ctx, depKey, dep)).Should(Succeed())
+		if verbose {
+			fmt.Printf("deployment %s: ready=%d/%d\n", crName, dep.Status.ReadyReplicas, *dep.Spec.Replicas)
+		}
+		g.Expect(dep.Status.ReadyReplicas).Should(BeNumerically(">=", 1))
+	}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+}
+
 func WaitForPods(crName string, iPods ...int32) {
 	ssKey := types.NamespacedName{
 		Name:      namer.CrToSS(crName),
@@ -1133,6 +1143,30 @@ func InstallAppCert(app *brokerv1beta2.BrokerApp) *cmv1.Certificate {
 
 func CleanupAppCerts(appName string, namespace string) {
 	UninstallCert(appName+common.AppCertSecretSuffix, namespace)
+}
+
+func CreateBrokerServiceForTest(brokerCr *brokerv1beta2.Broker) *corev1.Service {
+	svc := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      brokerCr.Name,
+			Namespace: brokerCr.Namespace,
+		},
+		Spec: corev1.ServiceSpec{
+			ClusterIP:                corev1.ClusterIPNone,
+			PublishNotReadyAddresses: true,
+			Selector:                 GetDefaultLabelsForBroker(brokerCr),
+			Ports: []corev1.ServicePort{{
+				Name:     "metrics",
+				Protocol: "TCP",
+				Port:     8888,
+			}},
+		},
+	}
+	ExpectWithOffset(1, k8sClient.Create(ctx, svc)).Should(Succeed())
+	DeferCleanup(func() {
+		_ = k8sClient.Delete(ctx, svc)
+	})
+	return svc
 }
 
 func CleanupServiceCerts(serviceName string, namespace string) {

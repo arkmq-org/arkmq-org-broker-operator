@@ -28,7 +28,7 @@ spec:
     name: v1beta2
     schema:
       openAPIV3Schema:
-        description: A stateful deployment of one or more brokers
+        description: A deployment of a single broker
         properties:
           apiVersion:
             description: |-

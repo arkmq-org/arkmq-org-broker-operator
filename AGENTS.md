@@ -18,7 +18,7 @@ Follow the `AI_documentation/contribution_guide.md`
 **Follow Patterns**:
 
 - Controller pattern with reconciliation loop
-- StatefulSet-based broker management
+- Deployment-based broker management (Broker CR), StatefulSet-based cluster management (BrokerCluster CR)
 - Validation chain for CRs
 - Status condition management
 

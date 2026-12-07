@@ -224,7 +224,7 @@ validation (port pool, spec structure).
 
 #### Deployed
 
-Tracks whether the underlying Broker StatefulSet is running.
+Tracks whether the underlying Broker Deployment is running.
 
 | Status | Reason | Meaning |
 |--------|--------|---------|

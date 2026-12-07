@@ -96,7 +96,6 @@ var _ = Describe("BrokerService NetworkPolicy for child broker", Label("network-
 				serviceName,
 				fmt.Sprintf("%s.%s", serviceName, defaultNamespace),
 				fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()),
-				common.ClusterDNSWildCard(serviceName, defaultNamespace),
 			}
 			candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
 				Name: caIssuer.Name,

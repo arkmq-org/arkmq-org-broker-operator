@@ -36,6 +36,7 @@ import (
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/utils/common"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/utils/namer"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/utils/selectors"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 func assertActiveMQArtemisManagedResourceTrackingLabels(g Gomega, labels map[string]string, crName string) {
@@ -73,7 +74,7 @@ func installRestrictedBrokerCerts(brokerName string) {
 	InstallCert(common.DefaultOperandCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
 		candidate.Spec.SecretName = common.DefaultOperandCertSecretName
 		candidate.Spec.CommonName = "arkmq-org-broker-operand"
-		candidate.Spec.DNSNames = []string{common.OrdinalFQDNS(brokerName, defaultNamespace, 0)}
+		candidate.Spec.DNSNames = []string{common.ServiceFQDNS(brokerName, defaultNamespace)}
 		candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
 			Name: caIssuer.Name,
 			Kind: "ClusterIssuer",
@@ -136,6 +137,8 @@ var _ = Describe("broker managed resource labels", Label("broker-label-test"), f
 			brokerCr := generateBrokerCRSpec(defaultNamespace)
 			installRestrictedBrokerCerts(brokerCr.Name)
 
+			CreateBrokerServiceForTest(&brokerCr)
+
 			By("deploying a Broker CR")
 			Expect(k8sClient.Create(ctx, &brokerCr)).Should(Succeed())
 
@@ -147,12 +150,8 @@ var _ = Describe("broker managed resource labels", Label("broker-label-test"), f
 			By("waiting for the broker pod to be running")
 			WaitForPod(brokerCr.Name)
 
-			ssKey := types.NamespacedName{
-				Name:      namer.CrToSS(brokerCr.Name),
-				Namespace: defaultNamespace,
-			}
-			headlessSvcKey := types.NamespacedName{
-				Name:      brokerCr.Name + "-hdls-svc",
+			depKey := types.NamespacedName{
+				Name:      brokerCr.Name,
 				Namespace: defaultNamespace,
 			}
 			propsSecretKey := types.NamespacedName{
@@ -160,20 +159,12 @@ var _ = Describe("broker managed resource labels", Label("broker-label-test"), f
 				Namespace: defaultNamespace,
 			}
 
-			By("verifying StatefulSet labels")
+			By("verifying Deployment labels")
 			Eventually(func(g Gomega) {
-				currentSS := &appsv1.StatefulSet{}
-				g.Expect(k8sClient.Get(ctx, ssKey, currentSS)).Should(Succeed())
-				assertBrokerRecommendedManagedResourceLabels(g, currentSS.Labels, brokerCr.Name)
-				assertBrokerRecommendedManagedResourceLabels(g, currentSS.Spec.Template.Labels, brokerCr.Name)
-			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
-
-			By("verifying headless Service labels and selector")
-			Eventually(func(g Gomega) {
-				headlessSvc := &corev1.Service{}
-				g.Expect(k8sClient.Get(ctx, headlessSvcKey, headlessSvc)).Should(Succeed())
-				assertBrokerRecommendedManagedResourceLabels(g, headlessSvc.Labels, brokerCr.Name)
-				assertBrokerRecommendedManagedResourceLabels(g, headlessSvc.Spec.Selector, brokerCr.Name)
+				currentDep := &appsv1.Deployment{}
+				g.Expect(k8sClient.Get(ctx, depKey, currentDep)).Should(Succeed())
+				assertBrokerRecommendedManagedResourceLabels(g, currentDep.Labels, brokerCr.Name)
+				assertBrokerRecommendedManagedResourceLabels(g, currentDep.Spec.Template.Labels, brokerCr.Name)
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
 			By("verifying broker properties Secret labels")
@@ -195,6 +186,8 @@ var _ = Describe("broker managed resource labels", Label("broker-label-test"), f
 			brokerCr := generateBrokerCRSpec(defaultNamespace)
 			installRestrictedBrokerCerts(brokerCr.Name)
 
+			CreateBrokerServiceForTest(&brokerCr)
+
 			By("deploying a Broker CR")
 			Expect(k8sClient.Create(ctx, &brokerCr)).Should(Succeed())
 
@@ -207,13 +200,14 @@ var _ = Describe("broker managed resource labels", Label("broker-label-test"), f
 			WaitForPod(brokerCr.Name)
 
 			By("verifying the broker container has no unnecessary environment variables")
-			podKey := types.NamespacedName{
-				Name:      namer.CrToSSOrdinal(brokerCr.Name, 0),
-				Namespace: defaultNamespace,
-			}
-
-			pod := &corev1.Pod{}
-			Expect(k8sClient.Get(ctx, podKey, pod)).Should(Succeed())
+			labels := GetDefaultLabelsForBroker(&brokerCr)
+			podList := &corev1.PodList{}
+			Expect(k8sClient.List(ctx, podList,
+				client.InNamespace(defaultNamespace),
+				client.MatchingLabels(labels),
+			)).Should(Succeed())
+			Expect(podList.Items).To(HaveLen(1))
+			pod := &podList.Items[0]
 
 			var brokerContainer *corev1.Container
 			for i := range pod.Spec.Containers {
