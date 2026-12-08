@@ -181,7 +181,7 @@ func (r *BrokerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&netv1.NetworkPolicy{}).
 		Watches(&corev1.Pod{},
 			handler.EnqueueRequestsFromMapFunc(r.mapPodToBrokerCR),
-			builder.WithPredicates(reconcileMeAnnotationPredicate()),
+			builder.WithPredicates(r.reconcileMeAnnotationPredicate()),
 		)
 
 	if r.isOnOpenShift {
@@ -193,7 +193,7 @@ func (r *BrokerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 
 // reconcileMeAnnotationPredicate filters Pod events to only those where the
 // request-reconcile annotation was added or changed.
-func reconcileMeAnnotationPredicate() predicate.Predicate {
+func (r *BrokerReconciler) reconcileMeAnnotationPredicate() predicate.Predicate {
 	return predicate.Funcs{
 		CreateFunc: func(e event.CreateEvent) bool {
 			_, exists := e.Object.GetAnnotations()[ReconcileMeAnnotationKey]
@@ -202,7 +202,11 @@ func reconcileMeAnnotationPredicate() predicate.Predicate {
 		UpdateFunc: func(e event.UpdateEvent) bool {
 			oldVal := e.ObjectOld.GetAnnotations()[ReconcileMeAnnotationKey]
 			newVal := e.ObjectNew.GetAnnotations()[ReconcileMeAnnotationKey]
-			return newVal != "" && newVal != oldVal
+			if newVal != "" && newVal != oldVal {
+				r.log.V(1).Info("pod request-reconcile annotation changed", "pod", e.ObjectNew.GetName())
+				return true
+			}
+			return false
 		},
 		DeleteFunc: func(e event.DeleteEvent) bool {
 			return false

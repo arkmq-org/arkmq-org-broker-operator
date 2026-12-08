@@ -591,36 +591,37 @@ func (reconciler *BrokerServiceInstanceReconciler) setValidCondition(err error) 
 	meta.SetStatusCondition(&reconciler.status.Conditions, condition)
 }
 
-func (reconciler *BrokerServiceInstanceReconciler) resolveAppsProvisioned(deployed *broker.Broker, condition *metav1.Condition) {
-	brokerReady := meta.FindStatusCondition(deployed.Status.Conditions, broker.ReadyConditionType)
+func (reconciler *BrokerServiceInstanceReconciler) resolveAppsProvisioned(deployedBrokerCR *broker.Broker, condition *metav1.Condition) {
+	brokerReady := meta.FindStatusCondition(deployedBrokerCR.Status.Conditions, broker.ReadyConditionType)
 	if brokerReady == nil || brokerReady.Status != metav1.ConditionTrue {
-		condition.Message = fmt.Sprintf("not ready, broker status: %v", deployed.Status)
+		condition.Message = fmt.Sprintf("not ready, broker status: %v", deployedBrokerCR.Status)
 		return
 	}
 
 	appPropsSecretName := AppPropertiesSecretName(reconciler.instance.Name)
 	var appliedChecksum string
-	for _, ec := range deployed.Status.ExternalConfigs {
+	for _, ec := range deployedBrokerCR.Status.ExternalConfigs {
 		if ec.Name == appPropsSecretName {
 			appliedChecksum = ec.DataChecksum
 			break
 		}
 	}
 	if appliedChecksum == "" {
-		condition.Message = fmt.Sprintf("pending externalConfig, broker status: %v", deployed.Status)
+		condition.Message = fmt.Sprintf("pending matching externalConfig entry, broker status: %v", deployedBrokerCR.Status)
 		return
 	}
 
 	secret := &corev1.Secret{}
 	secretKey := types.NamespacedName{Name: appPropsSecretName, Namespace: reconciler.instance.Namespace}
 	if getErr := reconciler.Get(context.TODO(), secretKey, secret); getErr != nil {
+		condition.Message = fmt.Sprintf("failed to get external config secret: %s, reason: %v", secretKey, getErr)
 		return
 	}
 
 	currentChecksum := brokerproperties.DataChecksum(secret.Data)
 	if currentChecksum != appliedChecksum {
 		condition.Message = fmt.Sprintf("externalConfig data checksum mismatch, expected: %s, applied: %s, broker status: %v",
-			currentChecksum, appliedChecksum, deployed.Status)
+			currentChecksum, appliedChecksum, deployedBrokerCR.Status)
 		return
 	}
 
