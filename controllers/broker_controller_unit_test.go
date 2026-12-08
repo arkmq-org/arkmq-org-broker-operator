@@ -288,7 +288,12 @@ var _ = Describe("broker controller unit", func() {
 	})
 
 	Context("reconcile me annotation predicate", func() {
-		pred := reconcileMeAnnotationPredicate()
+
+		s := scheme.Scheme
+		fakeClient := fake.NewClientBuilder().WithScheme(s).Build()
+		r := &BrokerReconciler{Client: fakeClient, Scheme: s}
+
+		pred := r.reconcileMeAnnotationPredicate()
 
 		It("CreateFunc with annotation present", Label(unitLabel), func() {
 			pod := &corev1.Pod{ObjectMeta: v1.ObjectMeta{
