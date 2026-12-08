@@ -91,7 +91,7 @@ var _ = Describe("broker-service address post-binding validation", Label("bsvc")
 
 	Context("Post-Binding Address Validation", func() {
 
-		It("Scenario 1: should detect when referenced app is deleted", func() {
+		It("should detect when sharing is removed and when referenced app is deleted", func() {
 
 			if os.Getenv("USE_EXISTING_CLUSTER") != "true" {
 				return
@@ -158,7 +158,7 @@ var _ = Describe("broker-service address post-binding validation", Label("bsvc")
 				}
 			})
 
-			By("creating owner app that shares 'orders' address")
+			By("creating owner app that shares 'orders' and 'shipments'")
 			ownerApp := broker.BrokerApp{
 				TypeMeta: metav1.TypeMeta{
 					Kind:       "BrokerApp",
@@ -174,14 +174,15 @@ var _ = Describe("broker-service address post-binding validation", Label("bsvc")
 							"test": "post-binding",
 						},
 					},
-					Addresses: []broker.AddressType{{
-						Address:               "orders",
-						ConsumerOfAppSelector: "true",
-					}},
+					Addresses: []broker.AddressType{
+						{Address: "orders", ConsumerOfAppSelector: "true"},
+						{Address: "shipments", ConsumerOfAppSelector: "true"},
+					},
 					Capabilities: []broker.AppCapabilityType{
 						{
 							ProducerOf: []broker.AddressRef{
 								{Address: "orders"},
+								{Address: "shipments"},
 							},
 						},
 					},
@@ -267,6 +268,59 @@ var _ = Describe("broker-service address post-binding validation", Label("bsvc")
 			Eventually(func(g Gomega) {
 				updatedService := &broker.BrokerService{}
 				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: serviceName, Namespace: defaultNamespace}, updatedService)).Should(Succeed())
+				if verbose {
+					fmt.Printf("service STATUS: %v\n", updatedService.Status)
+				}
+				g.Expect(updatedService.Status.ProvisionedApps).Should(HaveLen(2))
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
+			By("updating owner app to remove sharing selector from 'orders'")
+			Eventually(func(g Gomega) {
+				updatedOwner := &broker.BrokerApp{}
+				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: ownerAppName, Namespace: defaultNamespace}, updatedOwner)).Should(Succeed())
+
+				updatedOwner.Spec.Addresses = []broker.AddressType{
+					{Address: "orders"},
+					{Address: "shipments", ConsumerOfAppSelector: "true"},
+				}
+
+				g.Expect(k8sClient.Update(ctx, updatedOwner)).Should(Succeed())
+			}, timeout, interval).Should(Succeed())
+
+			By("consumer app should be deprovisioned (non-shared address)")
+			Eventually(func(g Gomega) {
+				updatedService := &broker.BrokerService{}
+				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: serviceName, Namespace: defaultNamespace}, updatedService)).Should(Succeed())
+
+				g.Expect(updatedService.Status.ProvisionedApps).ShouldNot(ContainElement(ContainSubstring(consumerAppName)))
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
+			By("restoring sharing selector on 'orders'")
+			Eventually(func(g Gomega) {
+				updatedOwner := &broker.BrokerApp{}
+				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: ownerAppName, Namespace: defaultNamespace}, updatedOwner)).Should(Succeed())
+
+				updatedOwner.Spec.Addresses = []broker.AddressType{
+					{Address: "orders", ConsumerOfAppSelector: "true"},
+					{Address: "shipments", ConsumerOfAppSelector: "true"},
+				}
+
+				g.Expect(k8sClient.Update(ctx, updatedOwner)).Should(Succeed())
+			}, timeout, interval).Should(Succeed())
+
+			By("waiting for consumer to re-bind and both apps to be provisioned again")
+			Eventually(func(g Gomega) {
+				createdConsumer := &broker.BrokerApp{}
+				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: consumerAppName, Namespace: defaultNamespace}, createdConsumer)).Should(Succeed())
+				deployedCond := meta.FindStatusCondition(createdConsumer.Status.Conditions, broker.DeployedConditionType)
+				g.Expect(deployedCond).ShouldNot(BeNil())
+				g.Expect(deployedCond.Status).Should(Equal(metav1.ConditionTrue))
+				g.Expect(createdConsumer.Status.Service).ShouldNot(BeNil())
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
+			Eventually(func(g Gomega) {
+				updatedService := &broker.BrokerService{}
+				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: serviceName, Namespace: defaultNamespace}, updatedService)).Should(Succeed())
 				g.Expect(updatedService.Status.ProvisionedApps).Should(HaveLen(2))
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
@@ -280,249 +334,29 @@ var _ = Describe("broker-service address post-binding validation", Label("bsvc")
 				g.Expect(err).Should(HaveOccurred())
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
-			By("EXPECTED: consumer app should reconcile and unbind")
+			By("consumer app should reconcile and unbind after owner deletion")
 			Eventually(func(g Gomega) {
 				updatedConsumer := &broker.BrokerApp{}
 				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: consumerAppName, Namespace: defaultNamespace}, updatedConsumer)).Should(Succeed())
 
-				// App should see it's rejected and clear its binding
 				g.Expect(updatedConsumer.Status.Service).Should(BeNil())
 
-				// Deployed condition should be false
 				deployedCond := meta.FindStatusCondition(updatedConsumer.Status.Conditions, broker.DeployedConditionType)
 				g.Expect(deployedCond).ShouldNot(BeNil())
 				g.Expect(deployedCond.Status).Should(Equal(metav1.ConditionFalse))
 				g.Expect(deployedCond.Message).Should(ContainSubstring("addressRef"))
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
-			By("EXPECTED: consumer app should not be provisioned")
+			By("consumer app should not be provisioned")
 			Eventually(func(g Gomega) {
 				updatedService := &broker.BrokerService{}
 				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: serviceName, Namespace: defaultNamespace}, updatedService)).Should(Succeed())
 
-				// Consumer should not be in ProvisionedApps
 				g.Expect(updatedService.Status.ProvisionedApps).ShouldNot(ContainElement(ContainSubstring(consumerAppName)))
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
 			By("cleaning up")
 			Expect(k8sClient.Delete(ctx, &consumerApp)).Should(Succeed())
-			Expect(k8sClient.Delete(ctx, &service)).Should(Succeed())
-			// let drain complete before cert cleanup
-			Eventually(func(g Gomega) {
-				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: serviceName, Namespace: defaultNamespace}, &broker.BrokerService{})).ToNot(BeNil())
-			}, timeout, interval).Should(Succeed())
-			CleanupAppCerts(consumerAppName, defaultNamespace)
-			CleanupAppCerts(ownerAppName, defaultNamespace)
-			CleanupServiceCerts(serviceName, defaultNamespace)
-		})
-
-		It("Scenario 2: should detect when shared address is modified to remove sharing selector", func() {
-
-			if os.Getenv("USE_EXISTING_CLUSTER") != "true" {
-				return
-			}
-
-			ctx := context.Background()
-			serviceName := NextSpecResourceName()
-
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
-
-			prometheusCertName := common.DefaultPrometheusCertSecretName
-			By("installing prometheus cert")
-			InstallCert(prometheusCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = prometheusCertName
-				candidate.Spec.CommonName = "prometheus"
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
-
-			By("creating BrokerService")
-			service := broker.BrokerService{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "BrokerService",
-					APIVersion: broker.GroupVersion.Identifier(),
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      serviceName,
-					Namespace: defaultNamespace,
-					Labels: map[string]string{
-						"test": "post-binding",
-					},
-				},
-				Spec: broker.BrokerServiceSpec{
-					Resources: corev1.ResourceRequirements{
-						Limits: corev1.ResourceList{
-							corev1.ResourceMemory: resource.MustParse("2Gi"),
-						},
-					},
-				},
-			}
-			Expect(k8sClient.Create(ctx, &service)).Should(Succeed())
-
-			ownerAppName := NextSpecResourceName() + "-owner"
-			ownerCertName := ownerAppName + "-" + common.DefaultOperandCertSecretName
-			By("installing owner app cert")
-			InstallCert(ownerCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = ownerCertName
-				candidate.Spec.CommonName = ownerAppName
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
-
-			By("creating owner app that shares 'orders' and 'shipments'")
-			ownerApp := broker.BrokerApp{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "BrokerApp",
-					APIVersion: broker.GroupVersion.Identifier(),
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      ownerAppName,
-					Namespace: defaultNamespace,
-				},
-				Spec: broker.BrokerAppSpec{
-					ServiceSelector: &metav1.LabelSelector{
-						MatchLabels: map[string]string{
-							"test": "post-binding",
-						},
-					},
-					Addresses: []broker.AddressType{
-						{Address: "orders", ConsumerOfAppSelector: "true"},
-						{Address: "shipments", ConsumerOfAppSelector: "true"},
-					},
-					Capabilities: []broker.AppCapabilityType{
-						{
-							ProducerOf: []broker.AddressRef{
-								{Address: "orders"},
-								{Address: "shipments"},
-							},
-						},
-					},
-					Resources: corev1.ResourceRequirements{
-						Requests: corev1.ResourceList{
-							corev1.ResourceMemory: resource.MustParse("512Mi"),
-						},
-					},
-				},
-			}
-			InstallAppCert(&ownerApp)
-			Expect(k8sClient.Create(ctx, &ownerApp)).Should(Succeed())
-
-			consumerAppName := NextSpecResourceName() + "-ref"
-			consumerCertName := consumerAppName + "-" + common.DefaultOperandCertSecretName
-			By("installing consumer app cert")
-			InstallCert(consumerCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = consumerCertName
-				candidate.Spec.CommonName = consumerAppName
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
-
-			By("creating consumer app that references owner's 'orders'")
-			consumerApp := broker.BrokerApp{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "BrokerApp",
-					APIVersion: broker.GroupVersion.Identifier(),
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      consumerAppName,
-					Namespace: defaultNamespace,
-				},
-				Spec: broker.BrokerAppSpec{
-					ServiceSelector: &metav1.LabelSelector{
-						MatchLabels: map[string]string{
-							"test": "post-binding",
-						},
-					},
-					Capabilities: []broker.AppCapabilityType{
-						{
-							ConsumerOf: []broker.AddressRef{
-								{
-									Address:      "orders",
-									AppNamespace: defaultNamespace,
-									AppName:      ownerAppName,
-								},
-							},
-						},
-					},
-					Resources: corev1.ResourceRequirements{
-						Requests: corev1.ResourceList{
-							corev1.ResourceMemory: resource.MustParse("512Mi"),
-						},
-					},
-				},
-			}
-			InstallAppCert(&consumerApp)
-			Expect(k8sClient.Create(ctx, &consumerApp)).Should(Succeed())
-
-			By("waiting for both apps to be deployed")
-			Eventually(func(g Gomega) {
-				createdOwner := &broker.BrokerApp{}
-				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: ownerAppName, Namespace: defaultNamespace}, createdOwner)).Should(Succeed())
-				deployedCond := meta.FindStatusCondition(createdOwner.Status.Conditions, broker.DeployedConditionType)
-				g.Expect(deployedCond).ShouldNot(BeNil())
-				g.Expect(deployedCond.Status).Should(Equal(metav1.ConditionTrue))
-			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
-
-			Eventually(func(g Gomega) {
-				createdConsumer := &broker.BrokerApp{}
-				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: consumerAppName, Namespace: defaultNamespace}, createdConsumer)).Should(Succeed())
-				deployedCond := meta.FindStatusCondition(createdConsumer.Status.Conditions, broker.DeployedConditionType)
-				g.Expect(deployedCond).ShouldNot(BeNil())
-				g.Expect(deployedCond.Status).Should(Equal(metav1.ConditionTrue))
-			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
-
-			By("verifying both apps are provisioned")
-			Eventually(func(g Gomega) {
-				updatedService := &broker.BrokerService{}
-				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: serviceName, Namespace: defaultNamespace}, updatedService)).Should(Succeed())
-				if verbose {
-					fmt.Printf("service STATUS: %v\n", updatedService.Status)
-				}
-				g.Expect(updatedService.Status.ProvisionedApps).Should(HaveLen(2))
-			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
-
-			By("updating owner app to remove sharing selector from 'orders'")
-			Eventually(func(g Gomega) {
-				updatedOwner := &broker.BrokerApp{}
-				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: ownerAppName, Namespace: defaultNamespace}, updatedOwner)).Should(Succeed())
-
-				// Remove selector from 'orders' (make private), keep 'shipments' shared
-				updatedOwner.Spec.Addresses = []broker.AddressType{
-					{Address: "orders"},
-					{Address: "shipments", ConsumerOfAppSelector: "true"},
-				}
-
-				g.Expect(k8sClient.Update(ctx, updatedOwner)).Should(Succeed())
-			}, timeout, interval).Should(Succeed())
-
-			By("EXPECTED: consumer app should reconcile and unbind (non-shared address)")
-			Eventually(func(g Gomega) {
-				updatedService := &broker.BrokerService{}
-				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: serviceName, Namespace: defaultNamespace}, updatedService)).Should(Succeed())
-
-				// Consumer should not be in ProvisionedApps
-				g.Expect(updatedService.Status.ProvisionedApps).ShouldNot(ContainElement(ContainSubstring(consumerAppName)))
-			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
-
-			By("cleaning up")
-			Expect(k8sClient.Delete(ctx, &consumerApp)).Should(Succeed())
-			Expect(k8sClient.Delete(ctx, &ownerApp)).Should(Succeed())
 			Expect(k8sClient.Delete(ctx, &service)).Should(Succeed())
 			// let drain complete before cert cleanup
 			Eventually(func(g Gomega) {

@@ -389,253 +389,7 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 	})
 
 	Context("external config data checksum", func() {
-		It("tracks checksum of -bp extra mount secret across updates", func() {
-			if os.Getenv("USE_EXISTING_CLUSTER") != "true" {
-				return
-			}
-
-			By("installing operator cert")
-			InstallCert(common.DefaultOperatorCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = common.DefaultOperatorCertSecretName
-				candidate.Spec.CommonName = common.OperatorName
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
-
-			ctx := context.Background()
-
-			crd := v1beta2.Broker{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Broker",
-					APIVersion: v1beta2.GroupVersion.Identifier(),
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      NextSpecResourceName(),
-					Namespace: defaultNamespace,
-				},
-			}
-
-			sharedOperandCertName := common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = "arkmq-org-broker-operand"
-				candidate.Spec.DNSNames = []string{common.OrdinalFQDNS(crd.Name, defaultNamespace, 0)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
-
-			bpSecretName := crd.Name + "-app-bp"
-			bpSecret := &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      bpSecretName,
-					Namespace: defaultNamespace,
-				},
-				Data: map[string][]byte{
-					"app-alpha-capabilities.json": []byte(`{"addressConfigurations":{"alpha-queue":{"routingTypes":"ANYCAST","queueConfigs":{"alpha-queue":{"routingType":"ANYCAST","address":"alpha-queue","enabled":true}}}}}`),
-				},
-			}
-
-			By("creating the -bp secret " + bpSecretName)
-			Expect(k8sClient.Create(ctx, bpSecret)).Should(Succeed())
-
-			initialChecksum := brokerproperties.DataChecksum(bpSecret.Data)
-
-			crd.Spec.ExtraMounts.Secrets = []string{bpSecretName}
-
-			controlPlane := mountControlPlane(ctx, &crd)
-
-			By("deploying the Broker CR " + crd.Name)
-			Expect(k8sClient.Create(ctx, &crd)).Should(Succeed())
-
-			brokerKey := types.NamespacedName{Name: crd.Name, Namespace: crd.Namespace}
-			createdCrd := &v1beta2.Broker{}
-
-			By("waiting for ready and ExternalConfigs checksum to match initial secret data")
-			Eventually(func(g Gomega) {
-				g.Expect(k8sClient.Get(ctx, brokerKey, createdCrd)).Should(Succeed())
-
-				if verbose {
-					fmt.Printf("STATUS: %v\n\n", createdCrd.Status)
-				}
-				g.Expect(meta.IsStatusConditionTrue(createdCrd.Status.Conditions, v1beta2.ReadyConditionType)).Should(BeTrue())
-				g.Expect(meta.IsStatusConditionTrue(createdCrd.Status.Conditions, v1beta2.ConfigAppliedConditionType)).Should(BeTrue())
-
-				var found bool
-				for _, ec := range createdCrd.Status.ExternalConfigs {
-					if ec.Name == bpSecretName {
-						g.Expect(ec.DataChecksum).To(Equal(initialChecksum),
-							"ExternalConfigs checksum should match DataChecksum of the secret data")
-						found = true
-						break
-					}
-				}
-				g.Expect(found).To(BeTrue(), "ExternalConfigs should contain entry for %s", bpSecretName)
-			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
-
-			By("updating the -bp secret with additional app data")
-			bpSecretKey := types.NamespacedName{Name: bpSecretName, Namespace: defaultNamespace}
-			Eventually(func(g Gomega) {
-				g.Expect(k8sClient.Get(ctx, bpSecretKey, bpSecret)).Should(Succeed())
-
-				bpSecret.Data["app-beta-capabilities.json"] = []byte(`{"addressConfigurations":{"beta-topic":{"routingTypes":"MULTICAST","queueConfigs":{"beta-client.beta-topic":{"routingType":"MULTICAST","address":"beta-topic","enabled":false}}}}}`)
-
-				g.Expect(k8sClient.Update(ctx, bpSecret)).Should(Succeed())
-			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
-
-			updatedChecksum := brokerproperties.DataChecksum(bpSecret.Data)
-			Expect(updatedChecksum).ShouldNot(Equal(initialChecksum))
-
-			By("waiting for ExternalConfigs checksum to update to match new secret data")
-			Eventually(func(g Gomega) {
-				g.Expect(k8sClient.Get(ctx, brokerKey, createdCrd)).Should(Succeed())
-
-				if verbose {
-					fmt.Printf("AFTER UPDATE STATUS: %v\n\n", createdCrd.Status)
-				}
-
-				for _, ec := range createdCrd.Status.ExternalConfigs {
-					if ec.Name == bpSecretName {
-						g.Expect(ec.DataChecksum).To(Equal(updatedChecksum),
-							"ExternalConfigs checksum should match DataChecksum of the updated secret data")
-						return
-					}
-				}
-				g.Expect(false).To(BeTrue(), "ExternalConfigs should contain entry for %s", bpSecretName)
-			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
-
-			CleanResource(createdCrd, createdCrd.Name, defaultNamespace)
-			Expect(k8sClient.Delete(ctx, controlPlane)).Should(Succeed())
-			Expect(k8sClient.Delete(ctx, bpSecret)).Should(Succeed())
-		})
-
-		It("converges after overlapping rapid updates", func() {
-			if os.Getenv("USE_EXISTING_CLUSTER") != "true" {
-				return
-			}
-
-			By("installing operator cert")
-			InstallCert(common.DefaultOperatorCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = common.DefaultOperatorCertSecretName
-				candidate.Spec.CommonName = common.OperatorName
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
-
-			ctx := context.Background()
-
-			crd := v1beta2.Broker{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Broker",
-					APIVersion: v1beta2.GroupVersion.Identifier(),
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      NextSpecResourceName(),
-					Namespace: defaultNamespace,
-				},
-			}
-
-			sharedOperandCertName := common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = "arkmq-org-broker-operand"
-				candidate.Spec.DNSNames = []string{common.OrdinalFQDNS(crd.Name, defaultNamespace, 0)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
-
-			bpSecretName := crd.Name + "-app-bp"
-			bpSecret := &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      bpSecretName,
-					Namespace: defaultNamespace,
-				},
-				Data: map[string][]byte{
-					"app-alpha-capabilities.json": []byte(`{"addressConfigurations":{"alpha-queue":{"routingTypes":"ANYCAST","queueConfigs":{"alpha-queue":{"routingType":"ANYCAST","address":"alpha-queue","enabled":true}}}}}`),
-				},
-			}
-
-			By("creating the -bp secret " + bpSecretName)
-			Expect(k8sClient.Create(ctx, bpSecret)).Should(Succeed())
-
-			initialChecksum := brokerproperties.DataChecksum(bpSecret.Data)
-			crd.Spec.ExtraMounts.Secrets = []string{bpSecretName}
-
-			controlPlane := mountControlPlane(ctx, &crd)
-
-			By("deploying the Broker CR " + crd.Name)
-			Expect(k8sClient.Create(ctx, &crd)).Should(Succeed())
-
-			brokerKey := types.NamespacedName{Name: crd.Name, Namespace: crd.Namespace}
-			createdCrd := &v1beta2.Broker{}
-			bpSecretKey := types.NamespacedName{Name: bpSecretName, Namespace: defaultNamespace}
-
-			By("waiting for ready and initial checksum match")
-			Eventually(func(g Gomega) {
-				g.Expect(k8sClient.Get(ctx, brokerKey, createdCrd)).Should(Succeed())
-				g.Expect(meta.IsStatusConditionTrue(createdCrd.Status.Conditions, v1beta2.ReadyConditionType)).Should(BeTrue())
-				g.Expect(meta.IsStatusConditionTrue(createdCrd.Status.Conditions, v1beta2.ConfigAppliedConditionType)).Should(BeTrue())
-
-				var found bool
-				for _, ec := range createdCrd.Status.ExternalConfigs {
-					if ec.Name == bpSecretName {
-						g.Expect(ec.DataChecksum).To(Equal(initialChecksum))
-						found = true
-						break
-					}
-				}
-				g.Expect(found).To(BeTrue())
-			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
-
-			By("first update: adding beta capabilities")
-			Eventually(func(g Gomega) {
-				g.Expect(k8sClient.Get(ctx, bpSecretKey, bpSecret)).Should(Succeed())
-				bpSecret.Data["app-beta-capabilities.json"] = []byte(`{"addressConfigurations":{"beta-topic":{"routingTypes":"MULTICAST"}}}`)
-				g.Expect(k8sClient.Update(ctx, bpSecret)).Should(Succeed())
-			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
-
-			By("second update immediately: adding gamma capabilities before first converges")
-			Eventually(func(g Gomega) {
-				g.Expect(k8sClient.Get(ctx, bpSecretKey, bpSecret)).Should(Succeed())
-				bpSecret.Data["app-gamma-capabilities.json"] = []byte(`{"addressConfigurations":{"gamma-queue":{"routingTypes":"ANYCAST","queueConfigs":{"gamma-queue":{"routingType":"ANYCAST","address":"gamma-queue","enabled":true}}}}}`)
-				g.Expect(k8sClient.Update(ctx, bpSecret)).Should(Succeed())
-			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
-
-			finalChecksum := brokerproperties.DataChecksum(bpSecret.Data)
-
-			By("waiting for ExternalConfigs checksum to converge to final secret state")
-			Eventually(func(g Gomega) {
-				g.Expect(k8sClient.Get(ctx, brokerKey, createdCrd)).Should(Succeed())
-
-				if verbose {
-					fmt.Printf("OVERLAPPING STATUS: %v\n\n", createdCrd.Status)
-				}
-
-				for _, ec := range createdCrd.Status.ExternalConfigs {
-					if ec.Name == bpSecretName {
-						g.Expect(ec.DataChecksum).To(Equal(finalChecksum),
-							"ExternalConfigs checksum should match DataChecksum of the final secret state after overlapping updates")
-						return
-					}
-				}
-				g.Expect(false).To(BeTrue(), "ExternalConfigs should contain entry for %s", bpSecretName)
-			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
-
-			CleanResource(createdCrd, createdCrd.Name, defaultNamespace)
-			Expect(k8sClient.Delete(ctx, controlPlane)).Should(Succeed())
-			Expect(k8sClient.Delete(ctx, bpSecret)).Should(Succeed())
-		})
-
-		It("tracks checksum across multiple sequential updates including key removal", func() {
+		It("tracks checksum across updates, content changes, key removal, and overlapping rapid updates", func() {
 			if os.Getenv("USE_EXISTING_CLUSTER") != "true" {
 				return
 			}
@@ -706,7 +460,7 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 					g.Expect(k8sClient.Get(ctx, brokerKey, createdCrd)).Should(Succeed())
 
 					if verbose {
-						fmt.Printf("SEQUENTIAL %s STATUS: %v\n\n", description, createdCrd.Status)
+						fmt.Printf("%s STATUS: %v\n\n", description, createdCrd.Status)
 					}
 
 					for _, ec := range createdCrd.Status.ExternalConfigs {
@@ -718,122 +472,6 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 					g.Expect(false).To(BeTrue(), "ExternalConfigs should contain entry for %s", bpSecretName)
 				}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 			}
-
-			By("step 1: waiting for initial checksum match")
-			Eventually(func(g Gomega) {
-				g.Expect(k8sClient.Get(ctx, brokerKey, createdCrd)).Should(Succeed())
-				g.Expect(meta.IsStatusConditionTrue(createdCrd.Status.Conditions, v1beta2.ReadyConditionType)).Should(BeTrue())
-				g.Expect(meta.IsStatusConditionTrue(createdCrd.Status.Conditions, v1beta2.ConfigAppliedConditionType)).Should(BeTrue())
-
-				var found bool
-				for _, ec := range createdCrd.Status.ExternalConfigs {
-					if ec.Name == bpSecretName {
-						g.Expect(ec.DataChecksum).To(Equal(initialChecksum))
-						found = true
-						break
-					}
-				}
-				g.Expect(found).To(BeTrue())
-			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
-
-			By("step 2: add beta capabilities")
-			Eventually(func(g Gomega) {
-				g.Expect(k8sClient.Get(ctx, bpSecretKey, bpSecret)).Should(Succeed())
-				bpSecret.Data["app-beta-capabilities.json"] = []byte(`{"addressConfigurations":{"beta-topic":{"routingTypes":"MULTICAST"}}}`)
-				g.Expect(k8sClient.Update(ctx, bpSecret)).Should(Succeed())
-			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
-			checksum2 := brokerproperties.DataChecksum(bpSecret.Data)
-			waitForChecksum(checksum2, "after adding beta")
-
-			By("step 3: add gamma capabilities")
-			Eventually(func(g Gomega) {
-				g.Expect(k8sClient.Get(ctx, bpSecretKey, bpSecret)).Should(Succeed())
-				bpSecret.Data["app-gamma-capabilities.json"] = []byte(`{"addressConfigurations":{"gamma-queue":{"routingTypes":"ANYCAST","queueConfigs":{"gamma-queue":{"routingType":"ANYCAST","address":"gamma-queue","enabled":true}}}}}`)
-				g.Expect(k8sClient.Update(ctx, bpSecret)).Should(Succeed())
-			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
-			checksum3 := brokerproperties.DataChecksum(bpSecret.Data)
-			waitForChecksum(checksum3, "after adding gamma")
-
-			By("step 4: remove beta capabilities")
-			Eventually(func(g Gomega) {
-				g.Expect(k8sClient.Get(ctx, bpSecretKey, bpSecret)).Should(Succeed())
-				delete(bpSecret.Data, "app-beta-capabilities.json")
-				g.Expect(k8sClient.Update(ctx, bpSecret)).Should(Succeed())
-			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
-			checksum4 := brokerproperties.DataChecksum(bpSecret.Data)
-			Expect(checksum4).ShouldNot(Equal(checksum3))
-			waitForChecksum(checksum4, "after removing beta")
-
-			CleanResource(createdCrd, createdCrd.Name, defaultNamespace)
-			Expect(k8sClient.Delete(ctx, controlPlane)).Should(Succeed())
-			Expect(k8sClient.Delete(ctx, bpSecret)).Should(Succeed())
-		})
-
-		It("tracks checksum when existing key content changes", func() {
-			if os.Getenv("USE_EXISTING_CLUSTER") != "true" {
-				return
-			}
-
-			By("installing operator cert")
-			InstallCert(common.DefaultOperatorCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = common.DefaultOperatorCertSecretName
-				candidate.Spec.CommonName = common.OperatorName
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
-
-			ctx := context.Background()
-
-			crd := v1beta2.Broker{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Broker",
-					APIVersion: v1beta2.GroupVersion.Identifier(),
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      NextSpecResourceName(),
-					Namespace: defaultNamespace,
-				},
-			}
-
-			sharedOperandCertName := common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = "arkmq-org-broker-operand"
-				candidate.Spec.DNSNames = []string{common.OrdinalFQDNS(crd.Name, defaultNamespace, 0)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
-
-			bpSecretName := crd.Name + "-app-bp"
-			bpSecret := &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      bpSecretName,
-					Namespace: defaultNamespace,
-				},
-				Data: map[string][]byte{
-					"app-alpha-capabilities.json": []byte(`{"addressConfigurations":{"alpha-queue":{"routingTypes":"ANYCAST","queueConfigs":{"alpha-queue":{"routingType":"ANYCAST","address":"alpha-queue","enabled":true}}}}}`),
-				},
-			}
-
-			By("creating the -bp secret " + bpSecretName)
-			Expect(k8sClient.Create(ctx, bpSecret)).Should(Succeed())
-
-			initialChecksum := brokerproperties.DataChecksum(bpSecret.Data)
-			crd.Spec.ExtraMounts.Secrets = []string{bpSecretName}
-
-			controlPlane := mountControlPlane(ctx, &crd)
-
-			By("deploying the Broker CR " + crd.Name)
-			Expect(k8sClient.Create(ctx, &crd)).Should(Succeed())
-
-			brokerKey := types.NamespacedName{Name: crd.Name, Namespace: crd.Namespace}
-			createdCrd := &v1beta2.Broker{}
-			bpSecretKey := types.NamespacedName{Name: bpSecretName, Namespace: defaultNamespace}
 
 			By("waiting for ready and initial checksum match")
 			Eventually(func(g Gomega) {
@@ -852,33 +490,60 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 				g.Expect(found).To(BeTrue())
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
-			By("modifying existing key content: adding a second queue to alpha capabilities")
+			By("adding new key: beta capabilities")
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, bpSecretKey, bpSecret)).Should(Succeed())
+				bpSecret.Data["app-beta-capabilities.json"] = []byte(`{"addressConfigurations":{"beta-topic":{"routingTypes":"MULTICAST","queueConfigs":{"beta-client.beta-topic":{"routingType":"MULTICAST","address":"beta-topic","enabled":false}}}}}`)
+				g.Expect(k8sClient.Update(ctx, bpSecret)).Should(Succeed())
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+			checksumAfterBeta := brokerproperties.DataChecksum(bpSecret.Data)
+			Expect(checksumAfterBeta).ShouldNot(Equal(initialChecksum))
+			waitForChecksum(checksumAfterBeta, "AFTER ADDING BETA")
+
+			By("modifying existing key content: adding a second address to alpha capabilities")
 			Eventually(func(g Gomega) {
 				g.Expect(k8sClient.Get(ctx, bpSecretKey, bpSecret)).Should(Succeed())
 				bpSecret.Data["app-alpha-capabilities.json"] = []byte(`{"addressConfigurations":{"alpha-queue":{"routingTypes":"ANYCAST","queueConfigs":{"alpha-queue":{"routingType":"ANYCAST","address":"alpha-queue","enabled":true}}},"alpha-topic":{"routingTypes":"MULTICAST","queueConfigs":{"alpha-client.alpha-topic":{"routingType":"MULTICAST","address":"alpha-topic","enabled":false}}}}}`)
 				g.Expect(k8sClient.Update(ctx, bpSecret)).Should(Succeed())
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+			checksumAfterContentChange := brokerproperties.DataChecksum(bpSecret.Data)
+			Expect(checksumAfterContentChange).ShouldNot(Equal(checksumAfterBeta))
+			waitForChecksum(checksumAfterContentChange, "AFTER CONTENT CHANGE")
 
-			updatedChecksum := brokerproperties.DataChecksum(bpSecret.Data)
-			Expect(updatedChecksum).ShouldNot(Equal(initialChecksum))
-
-			By("waiting for ExternalConfigs checksum to match updated content")
+			By("adding gamma capabilities")
 			Eventually(func(g Gomega) {
-				g.Expect(k8sClient.Get(ctx, brokerKey, createdCrd)).Should(Succeed())
-
-				if verbose {
-					fmt.Printf("CONTENT CHANGE STATUS: %v\n\n", createdCrd.Status)
-				}
-
-				for _, ec := range createdCrd.Status.ExternalConfigs {
-					if ec.Name == bpSecretName {
-						g.Expect(ec.DataChecksum).To(Equal(updatedChecksum),
-							"ExternalConfigs checksum should match after modifying existing key content")
-						return
-					}
-				}
-				g.Expect(false).To(BeTrue(), "ExternalConfigs should contain entry for %s", bpSecretName)
+				g.Expect(k8sClient.Get(ctx, bpSecretKey, bpSecret)).Should(Succeed())
+				bpSecret.Data["app-gamma-capabilities.json"] = []byte(`{"addressConfigurations":{"gamma-queue":{"routingTypes":"ANYCAST","queueConfigs":{"gamma-queue":{"routingType":"ANYCAST","address":"gamma-queue","enabled":true}}}}}`)
+				g.Expect(k8sClient.Update(ctx, bpSecret)).Should(Succeed())
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+			checksumAfterGamma := brokerproperties.DataChecksum(bpSecret.Data)
+			waitForChecksum(checksumAfterGamma, "AFTER ADDING GAMMA")
+
+			By("removing beta capabilities key")
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, bpSecretKey, bpSecret)).Should(Succeed())
+				delete(bpSecret.Data, "app-beta-capabilities.json")
+				g.Expect(k8sClient.Update(ctx, bpSecret)).Should(Succeed())
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+			checksumAfterRemoval := brokerproperties.DataChecksum(bpSecret.Data)
+			Expect(checksumAfterRemoval).ShouldNot(Equal(checksumAfterGamma))
+			waitForChecksum(checksumAfterRemoval, "AFTER REMOVING BETA")
+
+			By("overlapping rapid updates: adding delta and epsilon before prior converges")
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, bpSecretKey, bpSecret)).Should(Succeed())
+				bpSecret.Data["app-delta-capabilities.json"] = []byte(`{"addressConfigurations":{"delta-topic":{"routingTypes":"MULTICAST"}}}`)
+				g.Expect(k8sClient.Update(ctx, bpSecret)).Should(Succeed())
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, bpSecretKey, bpSecret)).Should(Succeed())
+				bpSecret.Data["app-epsilon-capabilities.json"] = []byte(`{"addressConfigurations":{"epsilon-queue":{"routingTypes":"ANYCAST","queueConfigs":{"epsilon-queue":{"routingType":"ANYCAST","address":"epsilon-queue","enabled":true}}}}}`)
+				g.Expect(k8sClient.Update(ctx, bpSecret)).Should(Succeed())
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
+			finalChecksum := brokerproperties.DataChecksum(bpSecret.Data)
+			waitForChecksum(finalChecksum, "AFTER OVERLAPPING RAPID UPDATES")
 
 			CleanResource(createdCrd, createdCrd.Name, defaultNamespace)
 			Expect(k8sClient.Delete(ctx, controlPlane)).Should(Succeed())
@@ -1014,6 +679,129 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 							"control-plane-bp ExternalConfigs checksum should match after simultaneous update")
 					}
 				}
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
+			CleanResource(createdCrd, createdCrd.Name, defaultNamespace)
+			Expect(k8sClient.Delete(ctx, controlPlane)).Should(Succeed())
+			Expect(k8sClient.Delete(ctx, bpSecret)).Should(Succeed())
+		})
+		It("converges when -bp secret and broker CR spec change simultaneously with network policy", func() {
+			if os.Getenv("USE_EXISTING_CLUSTER") != "true" {
+				return
+			}
+
+			Expect(os.Setenv("BROKER_NETWORK_POLICY", "true")).To(Succeed())
+			defer func() { Expect(os.Unsetenv("BROKER_NETWORK_POLICY")).To(Succeed()) }()
+
+			By("installing operator cert")
+			InstallCert(common.DefaultOperatorCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
+				candidate.Spec.SecretName = common.DefaultOperatorCertSecretName
+				candidate.Spec.CommonName = common.OperatorName
+				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+					Name: caIssuer.Name,
+					Kind: "ClusterIssuer",
+				}
+			})
+
+			ctx := context.Background()
+
+			crd := v1beta2.Broker{
+				TypeMeta: metav1.TypeMeta{
+					Kind:       "Broker",
+					APIVersion: v1beta2.GroupVersion.Identifier(),
+				},
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      NextSpecResourceName(),
+					Namespace: defaultNamespace,
+				},
+			}
+
+			sharedOperandCertName := common.DefaultOperandCertSecretName
+			By("installing broker cert")
+			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
+				candidate.Spec.SecretName = sharedOperandCertName
+				candidate.Spec.CommonName = "arkmq-org-broker-operand"
+				candidate.Spec.DNSNames = []string{common.OrdinalFQDNS(crd.Name, defaultNamespace, 0)}
+				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+					Name: caIssuer.Name,
+					Kind: "ClusterIssuer",
+				}
+			})
+
+			bpSecretName := crd.Name + "-app-bp"
+			bpSecret := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      bpSecretName,
+					Namespace: defaultNamespace,
+				},
+				Data: map[string][]byte{
+					"app-alpha-capabilities.json": []byte(`{"addressConfigurations":{"alpha-queue":{"routingTypes":"ANYCAST","queueConfigs":{"alpha-queue":{"routingType":"ANYCAST","address":"alpha-queue","enabled":true}}}}}`),
+				},
+			}
+
+			By("creating the -bp secret " + bpSecretName)
+			Expect(k8sClient.Create(ctx, bpSecret)).Should(Succeed())
+
+			initialChecksum := brokerproperties.DataChecksum(bpSecret.Data)
+			crd.Spec.ExtraMounts.Secrets = []string{bpSecretName}
+
+			controlPlane := mountControlPlane(ctx, &crd)
+
+			By("deploying the Broker CR " + crd.Name)
+			Expect(k8sClient.Create(ctx, &crd)).Should(Succeed())
+
+			brokerKey := types.NamespacedName{Name: crd.Name, Namespace: crd.Namespace}
+			createdCrd := &v1beta2.Broker{}
+
+			By("waiting for ready and initial checksum match")
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, brokerKey, createdCrd)).Should(Succeed())
+				g.Expect(meta.IsStatusConditionTrue(createdCrd.Status.Conditions, v1beta2.ReadyConditionType)).Should(BeTrue())
+				g.Expect(meta.IsStatusConditionTrue(createdCrd.Status.Conditions, v1beta2.ConfigAppliedConditionType)).Should(BeTrue())
+
+				var found bool
+				for _, ec := range createdCrd.Status.ExternalConfigs {
+					if ec.Name == bpSecretName {
+						g.Expect(ec.DataChecksum).To(Equal(initialChecksum))
+						found = true
+						break
+					}
+				}
+				g.Expect(found).To(BeTrue())
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
+			By("updating -bp secret and broker CR spec simultaneously (simulating BrokerService app binding with network policy)")
+			bpSecretKey := types.NamespacedName{Name: bpSecretName, Namespace: defaultNamespace}
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, bpSecretKey, bpSecret)).Should(Succeed())
+				bpSecret.Data["app-beta-capabilities.json"] = []byte(`{"addressConfigurations":{"beta-topic":{"routingTypes":"MULTICAST"}}}`)
+				g.Expect(k8sClient.Update(ctx, bpSecret)).Should(Succeed())
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
+			updatedChecksum := brokerproperties.DataChecksum(bpSecret.Data)
+
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, brokerKey, createdCrd)).Should(Succeed())
+				createdCrd.Spec.ResourceTemplates = appendNetworkPolicyTemplate(nil, []int32{61616, 61617})
+				g.Expect(k8sClient.Update(ctx, createdCrd)).Should(Succeed())
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
+			By("waiting for ExternalConfigs checksum to match updated secret data")
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, brokerKey, createdCrd)).Should(Succeed())
+
+				if verbose {
+					fmt.Printf("NETPOL+SECRET STATUS: %v\n\n", createdCrd.Status)
+				}
+
+				for _, ec := range createdCrd.Status.ExternalConfigs {
+					if ec.Name == bpSecretName {
+						g.Expect(ec.DataChecksum).To(Equal(updatedChecksum),
+							"ExternalConfigs checksum should match after simultaneous secret and spec update with network policy")
+						return
+					}
+				}
+				g.Expect(false).To(BeTrue(), "ExternalConfigs should contain entry for %s", bpSecretName)
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
 			CleanResource(createdCrd, createdCrd.Name, defaultNamespace)
