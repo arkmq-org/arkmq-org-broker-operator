@@ -1331,7 +1331,7 @@ var _ = Describe("brokerservice controller unit", Label(unitLabel), func() {
 		Expect(err).To(HaveOccurred())
 	})
 
-	It("no requeues when broker ready but external configs empty", Label(unitLabel), func() {
+	It("requeues when broker deployed but external configs empty", Label(unitLabel), func() {
 		scheme := NewServiceUnitTestScheme()
 
 		ns := "default"
@@ -1401,8 +1401,8 @@ var _ = Describe("brokerservice controller unit", Label(unitLabel), func() {
 		result, err := r.Reconcile(context.TODO(), req)
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(result.RequeueAfter == 0).To(BeTrue(),
-			"expected no RequeueAfter when broker is Ready but ExternalConfigs is empty, got %v", result)
+		Expect(result.RequeueAfter > 0).To(BeTrue(),
+			"expected RequeueAfter when broker is Deployed but AppsProvisioned is not synced, got %v", result)
 
 		updatedSvc := &v1beta2.BrokerService{}
 		err = cl.Get(context.TODO(), req.NamespacedName, updatedSvc)
@@ -1414,7 +1414,7 @@ var _ = Describe("brokerservice controller unit", Label(unitLabel), func() {
 		Expect(appsProv.Status).To(Equal(metav1.ConditionFalse))
 	})
 
-	It("no requeues when external config version stale", Label(unitLabel), func() {
+	It("requeues when external config version stale", Label(unitLabel), func() {
 		scheme := NewServiceUnitTestScheme()
 
 		ns := "default"
@@ -1488,8 +1488,8 @@ var _ = Describe("brokerservice controller unit", Label(unitLabel), func() {
 		result, err := r.Reconcile(context.TODO(), req)
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(result.RequeueAfter == 0).To(BeTrue(),
-			"expected no RequeueAfter ExternalConfigs version is stale, got %v", result)
+		Expect(result.RequeueAfter > 0).To(BeTrue(),
+			"expected RequeueAfter when ExternalConfigs version is stale and broker is Deployed, got %v", result)
 
 		updatedSvc := &v1beta2.BrokerService{}
 		err = cl.Get(context.TODO(), req.NamespacedName, updatedSvc)

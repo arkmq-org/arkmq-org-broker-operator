@@ -1131,19 +1131,65 @@ func InstallAppCert(app *brokerv1beta2.BrokerApp) *cmv1.Certificate {
 	})
 }
 
+func SetupSharedPKI() {
+	if os.Getenv("USE_EXISTING_CLUSTER") != "true" {
+		return
+	}
+	if !CertManagerInstalled() {
+		Expect(InstallCertManager()).To(Succeed())
+	}
+
+	rootIssuer = InstallClusteredIssuer(rootIssuerName, nil)
+
+	rootCert = InstallCert(rootCertName, rootCertNamespce, func(candidate *cmv1.Certificate) {
+		candidate.Spec.IsCA = true
+		candidate.Spec.CommonName = "artemis.root.ca"
+		candidate.Spec.SecretName = rootCertSecretName
+		candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+			Name: rootIssuer.Name,
+			Kind: "ClusterIssuer",
+		}
+	})
+
+	caIssuer = InstallClusteredIssuer(caIssuerName, func(candidate *cmv1.ClusterIssuer) {
+		candidate.Spec.SelfSigned = nil
+		candidate.Spec.CA = &cmv1.CAIssuer{
+			SecretName: rootCertSecretName,
+		}
+	})
+	InstallCaBundle(common.DefaultOperatorCASecretName, rootCertSecretName, caPemTrustStoreName)
+
+	InstallCert(common.DefaultOperatorCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
+		candidate.Spec.SecretName = common.DefaultOperatorCertSecretName
+		candidate.Spec.CommonName = common.OperatorName
+		candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+			Name: caIssuer.Name,
+			Kind: "ClusterIssuer",
+		}
+	})
+
+	InstallCert(common.DefaultPrometheusCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
+		candidate.Spec.SecretName = common.DefaultPrometheusCertSecretName
+		candidate.Spec.CommonName = "prometheus"
+		candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+			Name: caIssuer.Name,
+			Kind: "ClusterIssuer",
+		}
+	})
+}
+
 func CleanupAppCerts(appName string, namespace string) {
 	UninstallCert(appName+common.AppCertSecretSuffix, namespace)
 }
 
 func CleanupServiceCerts(serviceName string, namespace string) {
 	UninstallCert(serviceName+"-"+common.DefaultOperandCertSecretName, namespace)
-	UninstallCert(common.DefaultPrometheusCertSecretName, namespace)
 }
 
 func InstallCert(certName string, namespace string, customFunc func(candidate *cmv1.Certificate)) *cmv1.Certificate {
 	cmCert := cmv1.Certificate{}
-	if k8sClient.Get(ctx, types.NamespacedName{Name: certName, Namespace: defaultNamespace}, &cmCert) == nil {
-		CleanResource(&cmCert, certName, defaultNamespace)
+	if k8sClient.Get(ctx, types.NamespacedName{Name: certName, Namespace: namespace}, &cmCert) == nil {
+		CleanResource(&cmCert, certName, namespace)
 	}
 
 	cmCert = cmv1.Certificate{
@@ -1258,6 +1304,11 @@ func InstallCaBundle(bundleName string, sourceSecret string, caFileName string) 
 	newBundle := &tm.Bundle{}
 	Eventually(func(g Gomega) {
 		g.Expect(k8sClient.Get(ctx, bundleKey, newBundle)).Should(Succeed())
+	}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
+	Eventually(func(g Gomega) {
+		caSecret := &corev1.Secret{}
+		g.Expect(k8sClient.Get(ctx, targetSecretKey, caSecret)).Should(Succeed())
 	}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
 	return newBundle
