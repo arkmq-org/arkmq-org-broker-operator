@@ -39,6 +39,7 @@ var _ = Describe("BrokerService NetworkPolicy for child broker", Label("network-
 	BeforeEach(func() {
 		Expect(os.Setenv("BROKER_NETWORK_POLICY", "true")).To(Succeed())
 		BeforeEachSpec()
+		EnsureSharedPKI()
 	})
 
 	AfterEach(func() {
@@ -65,17 +66,6 @@ var _ = Describe("BrokerService NetworkPolicy for child broker", Label("network-
 				fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()),
 				common.ClusterDNSWildCard(serviceName, defaultNamespace),
 			}
-			candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-				Name: caIssuer.Name,
-				Kind: "ClusterIssuer",
-			}
-		})
-
-		prometheusCertName := common.DefaultPrometheusCertSecretName
-		By("installing prometheus cert")
-		InstallCert(prometheusCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-			candidate.Spec.SecretName = prometheusCertName
-			candidate.Spec.CommonName = "prometheus"
 			candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
 				Name: caIssuer.Name,
 				Kind: "ClusterIssuer",

@@ -66,53 +66,12 @@ type ConnectorConfig struct {
 }
 
 var _ = Describe("artemis controller with cert manager test", Label("controller-cert-mgr-test"), func() {
-	var installedCertManager bool = false
-
 	BeforeEach(func() {
 		BeforeEachSpec()
-
-		if os.Getenv("USE_EXISTING_CLUSTER") == "true" {
-			//if cert manager/trust manager is not installed, install it
-			if !CertManagerInstalled() {
-				Expect(InstallCertManager()).To(Succeed())
-				installedCertManager = true
-			}
-
-			rootIssuer = InstallClusteredIssuer(rootIssuerName, nil)
-
-			rootCert = InstallCert(rootCertName, rootCertNamespce, func(candidate *cmv1.Certificate) {
-				candidate.Spec.IsCA = true
-				candidate.Spec.CommonName = "artemis.root.ca"
-				candidate.Spec.SecretName = rootCertSecretName
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: rootIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
-
-			caIssuer = InstallClusteredIssuer(caIssuerName, func(candidate *cmv1.ClusterIssuer) {
-				candidate.Spec.SelfSigned = nil
-				candidate.Spec.CA = &cmv1.CAIssuer{
-					SecretName: rootCertSecretName,
-				}
-			})
-			InstallCaBundle(common.DefaultOperatorCASecretName, rootCertSecretName, caPemTrustStoreName)
-		}
+		EnsureSharedPKI()
 	})
 
 	AfterEach(func() {
-		if os.Getenv("USE_EXISTING_CLUSTER") == "true" {
-			UnInstallCaBundle(common.DefaultOperatorCASecretName)
-			UninstallClusteredIssuer(caIssuerName)
-			UninstallCert(rootCert.Name, rootCert.Namespace)
-			UninstallClusteredIssuer(rootIssuerName)
-
-			if installedCertManager {
-				Expect(UninstallCertManager()).To(Succeed())
-				installedCertManager = false
-			}
-		}
-
 		AfterEachSpec()
 	})
 
@@ -1163,16 +1122,6 @@ func checkMessagingInPod(podName string, crName string, portNumber string, trust
 }
 
 func testConfiguredWithCertAndBundle(certSecret string, caSecret string) {
-	// UseClientAuth needs an operator-cert
-	operatorCert := InstallCert(common.DefaultOperatorCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
-		candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-			Name: caIssuer.Name,
-			Kind: "ClusterIssuer",
-		}
-		candidate.Spec.SecretName = common.DefaultOperatorCertSecretName
-	})
-	Expect(operatorCert).ShouldNot(BeNil())
-
 	// it should use PEM store type
 	By("Deploying the broker cr")
 	brokerCrName := brokerCrNameBase + "0"
@@ -1212,7 +1161,6 @@ func testConfiguredWithCertAndBundle(certSecret string, caSecret string) {
 
 	}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
-	UninstallCert(common.DefaultOperatorCertSecretName, defaultNamespace)
 	CleanResource(createdBrokerCr, brokerCr.Name, createdBrokerCr.Namespace)
 
 	By("Deploying the broker cr exposing acceptor ssl and connector ssl")

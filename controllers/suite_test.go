@@ -968,8 +968,6 @@ var _ = BeforeSuite(func() {
 		ctrl.Log.Info("#### Setting up EnvTest ####")
 		setUpEnvTest()
 	}
-
-	SetupSharedPKI()
 })
 
 func cleanUpOperatorCertSecrets() {

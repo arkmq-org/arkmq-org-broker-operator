@@ -59,16 +59,6 @@ func assertBrokerRecommendedManagedResourceLabels(g Gomega, labels map[string]st
 }
 
 func installRestrictedBrokerCerts(brokerName string) {
-	By("installing operator cert")
-	InstallCert(common.DefaultOperatorCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
-		candidate.Spec.SecretName = common.DefaultOperatorCertSecretName
-		candidate.Spec.CommonName = common.OperatorName
-		candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-			Name: caIssuer.Name,
-			Kind: "ClusterIssuer",
-		}
-	})
-
 	By("installing restricted mtls broker cert")
 	InstallCert(common.DefaultOperandCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
 		candidate.Spec.SecretName = common.DefaultOperandCertSecretName
@@ -80,15 +70,6 @@ func installRestrictedBrokerCerts(brokerName string) {
 		}
 	})
 
-	By("installing prometheus cert")
-	InstallCert(common.DefaultPrometheusCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
-		candidate.Spec.SecretName = common.DefaultPrometheusCertSecretName
-		candidate.Spec.CommonName = "prometheus"
-		candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-			Name: caIssuer.Name,
-			Kind: "ClusterIssuer",
-		}
-	})
 }
 
 var _ = Describe("broker managed resource labels", Label("broker-label-test"), func() {
@@ -96,6 +77,7 @@ var _ = Describe("broker managed resource labels", Label("broker-label-test"), f
 	Context("Broker CR", func() {
 		BeforeEach(func() {
 			BeforeEachSpec()
+			EnsureSharedPKI()
 		})
 
 		AfterEach(func() {
@@ -218,6 +200,7 @@ var _ = Describe("broker managed resource labels", Label("broker-label-test"), f
 	Context("ActiveMQArtemis CR", func() {
 		BeforeEach(func() {
 			BeforeEachSpec()
+			EnsureSharedPKI()
 		})
 
 		AfterEach(func() {
@@ -286,6 +269,7 @@ var _ = Describe("broker managed resource labels", Label("broker-label-test"), f
 	Context("Pod watch cache filter", func() {
 		BeforeEach(func() {
 			BeforeEachSpec()
+			EnsureSharedPKI()
 		})
 
 		AfterEach(func() {

@@ -37,6 +37,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	brokerv1beta1 "github.com/arkmq-org/arkmq-org-broker-operator/v2/api/v1beta1"
@@ -1131,50 +1132,54 @@ func InstallAppCert(app *brokerv1beta2.BrokerApp) *cmv1.Certificate {
 	})
 }
 
-func SetupSharedPKI() {
+var sharedPKIOnce sync.Once
+
+func EnsureSharedPKI() {
 	if os.Getenv("USE_EXISTING_CLUSTER") != "true" {
 		return
 	}
-	if !CertManagerInstalled() {
-		Expect(InstallCertManager()).To(Succeed())
-	}
-
-	rootIssuer = InstallClusteredIssuer(rootIssuerName, nil)
-
-	rootCert = InstallCert(rootCertName, rootCertNamespce, func(candidate *cmv1.Certificate) {
-		candidate.Spec.IsCA = true
-		candidate.Spec.CommonName = "artemis.root.ca"
-		candidate.Spec.SecretName = rootCertSecretName
-		candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-			Name: rootIssuer.Name,
-			Kind: "ClusterIssuer",
+	sharedPKIOnce.Do(func() {
+		if !CertManagerInstalled() {
+			Expect(InstallCertManager()).To(Succeed())
 		}
-	})
 
-	caIssuer = InstallClusteredIssuer(caIssuerName, func(candidate *cmv1.ClusterIssuer) {
-		candidate.Spec.SelfSigned = nil
-		candidate.Spec.CA = &cmv1.CAIssuer{
-			SecretName: rootCertSecretName,
-		}
-	})
-	InstallCaBundle(common.DefaultOperatorCASecretName, rootCertSecretName, caPemTrustStoreName)
+		rootIssuer = InstallClusteredIssuer(rootIssuerName, nil)
 
-	InstallCert(common.DefaultOperatorCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
-		candidate.Spec.SecretName = common.DefaultOperatorCertSecretName
-		candidate.Spec.CommonName = common.OperatorName
-		candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-			Name: caIssuer.Name,
-			Kind: "ClusterIssuer",
-		}
-	})
+		rootCert = InstallCert(rootCertName, rootCertNamespce, func(candidate *cmv1.Certificate) {
+			candidate.Spec.IsCA = true
+			candidate.Spec.CommonName = "artemis.root.ca"
+			candidate.Spec.SecretName = rootCertSecretName
+			candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				Name: rootIssuer.Name,
+				Kind: "ClusterIssuer",
+			}
+		})
 
-	InstallCert(common.DefaultPrometheusCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
-		candidate.Spec.SecretName = common.DefaultPrometheusCertSecretName
-		candidate.Spec.CommonName = "prometheus"
-		candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-			Name: caIssuer.Name,
-			Kind: "ClusterIssuer",
-		}
+		caIssuer = InstallClusteredIssuer(caIssuerName, func(candidate *cmv1.ClusterIssuer) {
+			candidate.Spec.SelfSigned = nil
+			candidate.Spec.CA = &cmv1.CAIssuer{
+				SecretName: rootCertSecretName,
+			}
+		})
+		InstallCaBundle(common.DefaultOperatorCASecretName, rootCertSecretName, caPemTrustStoreName)
+
+		InstallCert(common.DefaultOperatorCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
+			candidate.Spec.SecretName = common.DefaultOperatorCertSecretName
+			candidate.Spec.CommonName = common.OperatorName
+			candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				Name: caIssuer.Name,
+				Kind: "ClusterIssuer",
+			}
+		})
+
+		InstallCert(common.DefaultPrometheusCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
+			candidate.Spec.SecretName = common.DefaultPrometheusCertSecretName
+			candidate.Spec.CommonName = "prometheus"
+			candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				Name: caIssuer.Name,
+				Kind: "ClusterIssuer",
+			}
+		})
 	})
 }
 
