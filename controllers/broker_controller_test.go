@@ -55,35 +55,6 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 		if verbose {
 			fmt.Println("Time with MicroSeconds: ", time.Now().Format("2006-01-02 15:04:05.000000"), " test:", CurrentSpecReport())
 		}
-
-		if os.Getenv("USE_EXISTING_CLUSTER") == "true" {
-			//if cert manager/trust manager is not installed, install it
-			if !CertManagerInstalled() {
-				Expect(InstallCertManager()).To(Succeed())
-			}
-
-			rootIssuer = InstallClusteredIssuer(rootIssuerName, nil)
-
-			rootCert = InstallCert(rootCertName, rootCertNamespce, func(candidate *cmv1.Certificate) {
-				candidate.Spec.IsCA = true
-				candidate.Spec.CommonName = "artemis.root.ca"
-				candidate.Spec.SecretName = rootCertSecretName
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: rootIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
-
-			caIssuer = InstallClusteredIssuer(caIssuerName, func(candidate *cmv1.ClusterIssuer) {
-				candidate.Spec.SelfSigned = nil
-				candidate.Spec.CA = &cmv1.CAIssuer{
-					SecretName: rootCertSecretName,
-				}
-			})
-			InstallCaBundle(common.DefaultOperatorCASecretName, rootCertSecretName, caPemTrustStoreName)
-
-		}
-
 	})
 
 	AfterEach(func() {
@@ -95,16 +66,6 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 			if os.Getenv("USE_EXISTING_CLUSTER") != "true" {
 				return
 			}
-
-			By("installing operator cert")
-			InstallCert(common.DefaultOperatorCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = common.DefaultOperatorCertSecretName
-				candidate.Spec.CommonName = common.OperatorName
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
 
 			ctx := context.Background()
 
@@ -251,16 +212,6 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 				return
 			}
 
-			By("installing operator cert")
-			InstallCert(common.DefaultOperatorCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = common.DefaultOperatorCertSecretName
-				candidate.Spec.CommonName = common.OperatorName
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
-
 			ctx := context.Background()
 
 			// empty CRD, name is used for cert subject to match the headless service
@@ -382,7 +333,6 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 			Expect(k8sClient.Delete(ctx, createdCrd)).Should(Succeed())
 			Expect(k8sClient.Delete(ctx, controlPlane)).Should(Succeed())
 
-			UninstallCert(common.DefaultOperatorCertSecretName, defaultNamespace)
 			UninstallCert(sharedOperandCertName, defaultNamespace)
 		})
 
@@ -393,16 +343,6 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 			if os.Getenv("USE_EXISTING_CLUSTER") != "true" {
 				return
 			}
-
-			By("installing operator cert")
-			InstallCert(common.DefaultOperatorCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = common.DefaultOperatorCertSecretName
-				candidate.Spec.CommonName = common.OperatorName
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
 
 			ctx := context.Background()
 
@@ -555,16 +495,6 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 				return
 			}
 
-			By("installing operator cert")
-			InstallCert(common.DefaultOperatorCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = common.DefaultOperatorCertSecretName
-				candidate.Spec.CommonName = common.OperatorName
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
-
 			ctx := context.Background()
 
 			crd := v1beta2.Broker{
@@ -692,16 +622,6 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 
 			Expect(os.Setenv("BROKER_NETWORK_POLICY", "true")).To(Succeed())
 			defer func() { Expect(os.Unsetenv("BROKER_NETWORK_POLICY")).To(Succeed()) }()
-
-			By("installing operator cert")
-			InstallCert(common.DefaultOperatorCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = common.DefaultOperatorCertSecretName
-				candidate.Spec.CommonName = common.OperatorName
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
 
 			ctx := context.Background()
 

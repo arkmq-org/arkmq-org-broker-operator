@@ -39,39 +39,6 @@ var _ = Describe("BrokerService NetworkPolicy for child broker", Label("network-
 	BeforeEach(func() {
 		Expect(os.Setenv("BROKER_NETWORK_POLICY", "true")).To(Succeed())
 		BeforeEachSpec()
-
-		if os.Getenv("USE_EXISTING_CLUSTER") == "true" {
-			if !CertManagerInstalled() {
-				Expect(InstallCertManager()).To(Succeed())
-			}
-
-			rootIssuer = InstallClusteredIssuer(rootIssuerName, nil)
-			rootCert = InstallCert(rootCertName, rootCertNamespce, func(candidate *cmv1.Certificate) {
-				candidate.Spec.IsCA = true
-				candidate.Spec.CommonName = "artemis.root.ca"
-				candidate.Spec.SecretName = rootCertSecretName
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: rootIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
-			caIssuer = InstallClusteredIssuer(caIssuerName, func(candidate *cmv1.ClusterIssuer) {
-				candidate.Spec.SelfSigned = nil
-				candidate.Spec.CA = &cmv1.CAIssuer{
-					SecretName: rootCertSecretName,
-				}
-			})
-			InstallCaBundle(common.DefaultOperatorCASecretName, rootCertSecretName, caPemTrustStoreName)
-
-			InstallCert(common.DefaultOperatorCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = common.DefaultOperatorCertSecretName
-				candidate.Spec.CommonName = "activemq-artemis-operator"
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
-		}
 	})
 
 	AfterEach(func() {

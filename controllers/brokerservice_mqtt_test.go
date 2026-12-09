@@ -67,49 +67,10 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 		}
 
 		if os.Getenv("USE_EXISTING_CLUSTER") == "true" {
-			//if cert manager/trust manager is not installed, install it
-			if !CertManagerInstalled() {
-				Expect(InstallCertManager()).To(Succeed())
-			}
-
-			// required, not optional: the operator generates scrape wiring for every
-			// service and app, so the E2E cluster has to be able to run it
 			if !PrometheusStackInstalled() {
 				Expect(InstallPrometheusStack()).To(Succeed())
 			}
-
-			rootIssuer = InstallClusteredIssuer(rootIssuerName, nil)
-
-			rootCert = InstallCert(rootCertName, rootCertNamespce, func(candidate *cmv1.Certificate) {
-				candidate.Spec.IsCA = true
-				candidate.Spec.CommonName = "artemis.root.ca"
-				candidate.Spec.SecretName = rootCertSecretName
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: rootIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
-
-			caIssuer = InstallClusteredIssuer(caIssuerName, func(candidate *cmv1.ClusterIssuer) {
-				candidate.Spec.SelfSigned = nil
-				candidate.Spec.CA = &cmv1.CAIssuer{
-					SecretName: rootCertSecretName,
-				}
-			})
-			InstallCaBundle(common.DefaultOperatorCASecretName, rootCertSecretName, caPemTrustStoreName)
-
-			By("installing operator cert")
-			InstallCert(common.DefaultOperatorCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = common.DefaultOperatorCertSecretName
-				candidate.Spec.CommonName = common.OperatorName
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
-
 		}
-
 	})
 
 	AfterEach(func() {
@@ -816,7 +777,6 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 
 			UninstallCert(appAlpha.Name+common.AppCertSecretSuffix, defaultNamespace)
 			UninstallCert(appBeta.Name+common.AppCertSecretSuffix, appBeta.Namespace)
-			UninstallCert(common.DefaultPrometheusCertSecretName, defaultNamespace)
 			UninstallCert(sharedOperandCertName, defaultNamespace)
 		})
 	})

@@ -730,6 +730,11 @@ func (reconciler *BrokerServiceInstanceReconciler) processStatus(reconcilerError
 		retry = true
 	}
 
+	if meta.IsStatusConditionTrue(reconciler.status.Conditions, broker.DeployedConditionType) &&
+		!meta.IsStatusConditionTrue(reconciler.status.Conditions, broker.AppsProvisionedConditionType) {
+		retry = true
+	}
+
 	return err, retry
 }
 

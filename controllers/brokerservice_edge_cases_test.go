@@ -47,42 +47,6 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 		if verbose {
 			fmt.Println("Time with MicroSeconds: ", time.Now().Format("2006-01-02 15:04:05.000000"), " test:", CurrentSpecReport())
 		}
-
-		if os.Getenv("USE_EXISTING_CLUSTER") == "true" {
-			if !CertManagerInstalled() {
-				Expect(InstallCertManager()).To(Succeed())
-			}
-
-			rootIssuer = InstallClusteredIssuer(rootIssuerName, nil)
-
-			rootCert = InstallCert(rootCertName, rootCertNamespce, func(candidate *cmv1.Certificate) {
-				candidate.Spec.IsCA = true
-				candidate.Spec.CommonName = "artemis.root.ca"
-				candidate.Spec.SecretName = rootCertSecretName
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: rootIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
-
-			caIssuer = InstallClusteredIssuer(caIssuerName, func(candidate *cmv1.ClusterIssuer) {
-				candidate.Spec.SelfSigned = nil
-				candidate.Spec.CA = &cmv1.CAIssuer{
-					SecretName: rootCertSecretName,
-				}
-			})
-			InstallCaBundle(common.DefaultOperatorCASecretName, rootCertSecretName, caPemTrustStoreName)
-
-			By("installing operator cert")
-			InstallCert(common.DefaultOperatorCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = common.DefaultOperatorCertSecretName
-				candidate.Spec.CommonName = common.OperatorName
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
-		}
 	})
 
 	AfterEach(func() {
@@ -243,7 +207,277 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 				UninstallCert(appCerts[i], defaultNamespace)
 			}
 			UninstallCert(sharedOperandCertName, defaultNamespace)
-			UninstallCert(prometheusCertName, defaultNamespace)
+		})
+	})
+
+	Context("provisioned apps convergence after drain", func() {
+
+		It("should clear ProvisionedApps after app with owned addresses is deleted and drained", func() {
+
+			if os.Getenv("USE_EXISTING_CLUSTER") != "true" {
+				return
+			}
+
+			ctx := context.Background()
+			serviceName := NextSpecResourceName()
+
+			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
+			By("installing broker cert")
+			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
+				candidate.Spec.SecretName = sharedOperandCertName
+				candidate.Spec.CommonName = serviceName
+				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
+				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+					Name: caIssuer.Name,
+					Kind: "ClusterIssuer",
+				}
+			})
+
+			By("creating BrokerService")
+			crd := broker.BrokerService{
+				TypeMeta: metav1.TypeMeta{
+					Kind:       "BrokerService",
+					APIVersion: broker.GroupVersion.Identifier(),
+				},
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      serviceName,
+					Namespace: defaultNamespace,
+					Labels:    map[string]string{"drain-convergence": "test"},
+				},
+				Spec: broker.BrokerServiceSpec{
+					Resources: corev1.ResourceRequirements{
+						Limits: corev1.ResourceList{
+							corev1.ResourceMemory: resource.MustParse("2Gi"),
+						},
+					},
+				},
+			}
+			Expect(k8sClient.Create(ctx, &crd)).Should(Succeed())
+
+			serviceKey := types.NamespacedName{Name: crd.Name, Namespace: crd.Namespace}
+			createdCrd := &broker.BrokerService{}
+
+			By("waiting for service to be ready")
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, serviceKey, createdCrd)).Should(Succeed())
+				g.Expect(meta.IsStatusConditionTrue(createdCrd.Status.Conditions, broker.ReadyConditionType)).Should(BeTrue())
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
+			By("creating app with owned addresses (triggers drain finalizer)")
+			appName := NextSpecResourceName()
+			app := &broker.BrokerApp{
+				TypeMeta: metav1.TypeMeta{
+					Kind:       "BrokerApp",
+					APIVersion: broker.GroupVersion.Identifier(),
+				},
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      appName,
+					Namespace: defaultNamespace,
+				},
+				Spec: broker.BrokerAppSpec{
+					ServiceSelector: &metav1.LabelSelector{
+						MatchLabels: map[string]string{"drain-convergence": "test"},
+					},
+					Addresses: []broker.AddressType{
+						{Address: "drain-test-queue"},
+					},
+					Capabilities: []broker.AppCapabilityType{
+						{
+							ProducerOf: []broker.AddressRef{{Address: "drain-test-queue"}},
+							ConsumerOf: []broker.AddressRef{{Address: "drain-test-queue"}},
+						},
+					},
+				},
+			}
+			appCertName := appName + common.AppCertSecretSuffix
+			InstallCert(appCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
+				candidate.Spec.SecretName = appCertName
+				candidate.Spec.CommonName = appName
+				candidate.Spec.Subject.Organizations = nil
+				candidate.Spec.Subject.OrganizationalUnits = []string{defaultNamespace}
+				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+					Name: caIssuer.Name,
+					Kind: "ClusterIssuer",
+				}
+			})
+			Expect(k8sClient.Create(ctx, app)).Should(Succeed())
+
+			By("waiting for app to be provisioned")
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, serviceKey, createdCrd)).Should(Succeed())
+				g.Expect(meta.IsStatusConditionTrue(createdCrd.Status.Conditions, broker.AppsProvisionedConditionType)).Should(BeTrue())
+				g.Expect(createdCrd.Status.ProvisionedApps).Should(HaveLen(1))
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
+			By("deleting app — drain finalizer should process and ProvisionedApps should converge to 0")
+			Expect(k8sClient.Delete(ctx, app)).Should(Succeed())
+
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, serviceKey, createdCrd)).Should(Succeed())
+				if verbose {
+					fmt.Printf("DRAIN CONVERGENCE ProvisionedApps=%v PendingEmpty=%v\n",
+						createdCrd.Status.ProvisionedApps, createdCrd.Status.PendingEmpty)
+				}
+				g.Expect(createdCrd.Status.ProvisionedApps).Should(BeEmpty(),
+					"ProvisionedApps should be empty after app deletion and drain completion")
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
+			By("cleanup")
+			Expect(k8sClient.Delete(ctx, createdCrd)).Should(Succeed())
+			Eventually(func() bool {
+				return errors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(createdCrd), &broker.BrokerService{}))
+			}, existingClusterTimeout, existingClusterInterval).Should(BeTrue())
+
+			UninstallCert(appCertName, defaultNamespace)
+			UninstallCert(sharedOperandCertName, defaultNamespace)
+		})
+
+		It("should converge AppsProvisioned with two apps with owned addresses", func() {
+
+			if os.Getenv("USE_EXISTING_CLUSTER") != "true" {
+				return
+			}
+
+			ctx := context.Background()
+			serviceName := NextSpecResourceName()
+
+			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
+			By("installing broker cert")
+			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
+				candidate.Spec.SecretName = sharedOperandCertName
+				candidate.Spec.CommonName = serviceName
+				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
+				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+					Name: caIssuer.Name,
+					Kind: "ClusterIssuer",
+				}
+			})
+
+			By("creating BrokerService")
+			crd := broker.BrokerService{
+				TypeMeta: metav1.TypeMeta{
+					Kind:       "BrokerService",
+					APIVersion: broker.GroupVersion.Identifier(),
+				},
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      serviceName,
+					Namespace: defaultNamespace,
+					Labels:    map[string]string{"two-app-converge": "test"},
+				},
+				Spec: broker.BrokerServiceSpec{
+					Resources: corev1.ResourceRequirements{
+						Limits: corev1.ResourceList{
+							corev1.ResourceMemory: resource.MustParse("2Gi"),
+						},
+					},
+				},
+			}
+			Expect(k8sClient.Create(ctx, &crd)).Should(Succeed())
+
+			serviceKey := types.NamespacedName{Name: crd.Name, Namespace: crd.Namespace}
+			createdCrd := &broker.BrokerService{}
+
+			By("waiting for service to be ready")
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, serviceKey, createdCrd)).Should(Succeed())
+				g.Expect(meta.IsStatusConditionTrue(createdCrd.Status.Conditions, broker.ReadyConditionType)).Should(BeTrue())
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
+			By("creating app1 with address 'orders'")
+			app1Name := NextSpecResourceName()
+			app1 := &broker.BrokerApp{
+				TypeMeta: metav1.TypeMeta{
+					Kind:       "BrokerApp",
+					APIVersion: broker.GroupVersion.Identifier(),
+				},
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      app1Name,
+					Namespace: defaultNamespace,
+				},
+				Spec: broker.BrokerAppSpec{
+					ServiceSelector: &metav1.LabelSelector{
+						MatchLabels: map[string]string{"two-app-converge": "test"},
+					},
+					Addresses: []broker.AddressType{{Address: "orders"}},
+					Capabilities: []broker.AppCapabilityType{
+						{
+							ProducerOf: []broker.AddressRef{{Address: "orders"}},
+						},
+					},
+				},
+			}
+			app1CertName := app1Name + common.AppCertSecretSuffix
+			InstallCert(app1CertName, defaultNamespace, func(candidate *cmv1.Certificate) {
+				candidate.Spec.SecretName = app1CertName
+				candidate.Spec.CommonName = app1Name
+				candidate.Spec.Subject.Organizations = nil
+				candidate.Spec.Subject.OrganizationalUnits = []string{defaultNamespace}
+				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+					Name: caIssuer.Name,
+					Kind: "ClusterIssuer",
+				}
+			})
+			Expect(k8sClient.Create(ctx, app1)).Should(Succeed())
+
+			By("creating app2 with address 'shipments'")
+			app2Name := NextSpecResourceName()
+			app2 := &broker.BrokerApp{
+				TypeMeta: metav1.TypeMeta{
+					Kind:       "BrokerApp",
+					APIVersion: broker.GroupVersion.Identifier(),
+				},
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      app2Name,
+					Namespace: defaultNamespace,
+				},
+				Spec: broker.BrokerAppSpec{
+					ServiceSelector: &metav1.LabelSelector{
+						MatchLabels: map[string]string{"two-app-converge": "test"},
+					},
+					Addresses: []broker.AddressType{{Address: "shipments"}},
+					Capabilities: []broker.AppCapabilityType{
+						{
+							ProducerOf: []broker.AddressRef{{Address: "shipments"}},
+						},
+					},
+				},
+			}
+			app2CertName := app2Name + common.AppCertSecretSuffix
+			InstallCert(app2CertName, defaultNamespace, func(candidate *cmv1.Certificate) {
+				candidate.Spec.SecretName = app2CertName
+				candidate.Spec.CommonName = app2Name
+				candidate.Spec.Subject.Organizations = nil
+				candidate.Spec.Subject.OrganizationalUnits = []string{defaultNamespace}
+				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+					Name: caIssuer.Name,
+					Kind: "ClusterIssuer",
+				}
+			})
+			Expect(k8sClient.Create(ctx, app2)).Should(Succeed())
+
+			By("waiting for both apps to be provisioned — exercises checksum convergence with two apps")
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, serviceKey, createdCrd)).Should(Succeed())
+				if verbose {
+					apCond := meta.FindStatusCondition(createdCrd.Status.Conditions, broker.AppsProvisionedConditionType)
+					fmt.Printf("TWO APP CONVERGE ProvisionedApps=%v AppsProvisioned=%v\n",
+						createdCrd.Status.ProvisionedApps, apCond)
+				}
+				g.Expect(meta.IsStatusConditionTrue(createdCrd.Status.Conditions, broker.AppsProvisionedConditionType)).Should(BeTrue())
+				g.Expect(createdCrd.Status.ProvisionedApps).Should(HaveLen(2))
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
+			By("cleanup")
+			Expect(k8sClient.Delete(ctx, app1)).Should(Succeed())
+			Expect(k8sClient.Delete(ctx, app2)).Should(Succeed())
+			Expect(k8sClient.Delete(ctx, createdCrd)).Should(Succeed())
+			Eventually(func() bool {
+				return errors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(createdCrd), &broker.BrokerService{}))
+			}, existingClusterTimeout, existingClusterInterval).Should(BeTrue())
+
+			UninstallCert(app1CertName, defaultNamespace)
+			UninstallCert(app2CertName, defaultNamespace)
+			UninstallCert(sharedOperandCertName, defaultNamespace)
 		})
 	})
 
@@ -390,7 +624,6 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 
 			UninstallCert(appCertName, defaultNamespace)
 			UninstallCert(sharedOperandCertName, defaultNamespace)
-			UninstallCert(prometheusCertName, defaultNamespace)
 		})
 	})
 
@@ -532,7 +765,6 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 
 			UninstallCert(appCertName, defaultNamespace)
 			UninstallCert(sharedOperandCertName, defaultNamespace)
-			UninstallCert(prometheusCertName, defaultNamespace)
 		})
 	})
 
@@ -747,7 +979,6 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 			UninstallCert(app1CertName, defaultNamespace)
 			UninstallCert(app2CertName, defaultNamespace)
 			UninstallCert(sharedOperandCertName, defaultNamespace)
-			UninstallCert(prometheusCertName, defaultNamespace)
 		})
 	})
 
@@ -991,7 +1222,6 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 			UninstallCert(app2CertName, defaultNamespace)
 			UninstallCert(app3CertName, defaultNamespace)
 			UninstallCert(sharedOperandCertName, defaultNamespace)
-			UninstallCert(prometheusCertName, defaultNamespace)
 		})
 
 		It("should converge ExternalConfig checksum when app rebinds after update", func() {
@@ -1153,7 +1383,6 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 
 			UninstallCert(appCertName, defaultNamespace)
 			UninstallCert(sharedOperandCertName, defaultNamespace)
-			UninstallCert(prometheusCertName, defaultNamespace)
 		})
 	})
 })
