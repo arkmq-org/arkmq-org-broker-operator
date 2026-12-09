@@ -61,6 +61,7 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 
 	BeforeEach(func() {
 		BeforeEachSpec()
+		EnsureSharedPKI()
 
 		if verbose {
 			fmt.Println("Time with MicroSeconds: ", time.Now().Format("2006-01-02 15:04:05.000000"), " test:", CurrentSpecReport())
@@ -478,16 +479,6 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 					}
 				})
 			}
-
-			By("installing prometheus cert")
-			InstallCert(common.DefaultPrometheusCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = common.DefaultPrometheusCertSecretName
-				candidate.Spec.CommonName = "prometheus"
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
 
 			By("deploying app-alpha and waiting for Ready before app-beta (serializes port assignment)")
 			Expect(k8sClient.Create(ctx, &appAlpha)).Should(Succeed())
