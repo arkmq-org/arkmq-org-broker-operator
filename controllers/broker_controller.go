@@ -397,6 +397,14 @@ func (reconciler *BrokerReconcilerImpl) cloneOfDeployed(kind reflect.Type, name 
 	return nil
 }
 
+func cloneOfDeployedAs[T any](reconciler *BrokerReconcilerImpl, name string) *T {
+	obj := reconciler.cloneOfDeployed(reflect.TypeFor[T](), name)
+	if obj != nil {
+		return any(obj).(*T)
+	}
+	return nil
+}
+
 func (reconciler *BrokerReconcilerImpl) getFromDeployed(kind reflect.Type, name string) rtclient.Object {
 	for _, obj := range reconciler.deployed[kind] {
 		if obj.GetName() == name {
@@ -408,37 +416,19 @@ func (reconciler *BrokerReconcilerImpl) getFromDeployed(kind reflect.Type, name 
 
 func (reconciler *BrokerReconcilerImpl) ProcessStatefulSet(customResource *v1beta2.Broker, namer common.Namers, client rtclient.Client) (*appsv1.StatefulSet, error) {
 
-	reqLogger := reconciler.log.WithName(customResource.Name)
+	ssName := namer.SsNameBuilder.Name()
+	currentStatefulSet := cloneOfDeployedAs[appsv1.StatefulSet](reconciler, ssName)
 
-	ssNamespacedName := types.NamespacedName{
-		Namespace: customResource.Namespace,
-		Name:      namer.SsNameBuilder.Name(),
-	}
-
-	var err error
-	var currentStatefulSet *appsv1.StatefulSet
-	obj := reconciler.cloneOfDeployed(reflect.TypeFor[appsv1.StatefulSet](), ssNamespacedName.Name)
-	if obj != nil {
-		currentStatefulSet = obj.(*appsv1.StatefulSet)
-	}
-
-	reqLogger.V(2).Info("Reconciling desired statefulset", "name", ssNamespacedName, "current", currentStatefulSet)
-	currentStatefulSet, err = reconciler.StatefulSetForCR(customResource, namer, currentStatefulSet, client)
+	reconciler.log.V(2).Info("Reconciling desired statefulset", "name", ssName, "current", currentStatefulSet)
+	currentStatefulSet, err := reconciler.StatefulSetForCR(customResource, namer, currentStatefulSet, client)
 	if err != nil {
-		//reqLogger.Error(err, "Error creating new stafulset")
 		return nil, fmt.Errorf("error creating stateful set, %w", err)
 	}
 
-	var headlessServiceDefinition *corev1.Service
-	headlesServiceName := namer.SvcHeadlessNameBuilder.Name()
-	obj = reconciler.cloneOfDeployed(reflect.TypeFor[corev1.Service](), headlesServiceName)
-	if obj != nil {
-		headlessServiceDefinition = obj.(*corev1.Service)
-	}
-
 	labels := namer.LabelBuilder.Labels()
-	headlessServiceDefinition = svc.NewHeadlessServiceForCR2(client, headlesServiceName, ssNamespacedName.Namespace, serviceports.GetDefaultPorts(true), labels, headlessServiceDefinition)
-	reconciler.trackDesired(headlessServiceDefinition)
+	headlessName := namer.SvcHeadlessNameBuilder.Name()
+	existing := cloneOfDeployedAs[corev1.Service](reconciler, headlessName)
+	reconciler.trackDesired(svc.NewHeadlessServiceForCR2(client, headlessName, customResource.Namespace, serviceports.GetDefaultPorts(true), labels, existing))
 
 	if customResource.Spec.RevisionHistoryLimit != nil {
 		currentStatefulSet.Spec.RevisionHistoryLimit = customResource.Spec.RevisionHistoryLimit
@@ -448,12 +438,8 @@ func (reconciler *BrokerReconcilerImpl) ProcessStatefulSet(customResource *v1bet
 
 func (reconciler *BrokerReconcilerImpl) applyPodDisruptionBudget(customResource *v1beta2.Broker) {
 
-	var desired *policyv1.PodDisruptionBudget
-	obj := reconciler.cloneOfDeployed(reflect.TypeFor[policyv1.PodDisruptionBudget](), customResource.Name+"-pdb")
-
-	if obj != nil {
-		desired = obj.(*policyv1.PodDisruptionBudget)
-	} else {
+	desired := cloneOfDeployedAs[policyv1.PodDisruptionBudget](reconciler, customResource.Name+"-pdb")
+	if desired == nil {
 		desired = &policyv1.PodDisruptionBudget{
 			TypeMeta: metav1.TypeMeta{
 				APIVersion: "policy/v1",
@@ -476,26 +462,12 @@ func (reconciler *BrokerReconcilerImpl) applyPodDisruptionBudget(customResource 
 }
 
 func (reconciler *BrokerReconcilerImpl) applyNetworkPolicy(customResource *v1beta2.Broker) {
-	netpolType := reflect.TypeOf(netv1.NetworkPolicy{})
-	existing := reconciler.cloneOfDeployed(netpolType, customResource.Name+"-netpol")
-
-	var existingNP *netv1.NetworkPolicy
-	if existing != nil {
-		existingNP = existing.(*netv1.NetworkPolicy)
-	}
-
-	desired := networkpolicies.NewNetworkPolicy(existingNP, customResource.Name, customResource.Namespace, true, nil)
-
-	reconciler.trackDesired(desired)
+	existing := cloneOfDeployedAs[netv1.NetworkPolicy](reconciler, customResource.Name+"-netpol")
+	reconciler.trackDesired(networkpolicies.NewNetworkPolicy(existing, customResource.Name, customResource.Namespace, true, nil))
 }
 
 func (reconciler *BrokerReconcilerImpl) ServiceDefinitionForCR(serviceName types.NamespacedName, client rtclient.Client, nameSuffix string, portNumber int32, selectorLabels map[string]string, labels map[string]string) *corev1.Service {
-	var serviceDefinition *corev1.Service
-	obj := reconciler.cloneOfDeployed(reflect.TypeFor[corev1.Service](), serviceName.Name)
-	if obj != nil {
-		serviceDefinition = obj.(*corev1.Service)
-	}
-	return svc.NewServiceDefinitionForCR(serviceName, client, nameSuffix, portNumber, selectorLabels, labels, serviceDefinition)
+	return svc.NewServiceDefinitionForCR(serviceName, client, nameSuffix, portNumber, selectorLabels, labels, cloneOfDeployedAs[corev1.Service](reconciler, serviceName.Name))
 }
 
 func (reconciler *BrokerReconcilerImpl) trackDesired(desired rtclient.Object) {
@@ -1164,23 +1136,14 @@ func (reconciler *BrokerReconcilerImpl) addResourceForBrokerProperties(customRes
 		Name:      customResource.Name + "-props-" + shaOfMap,
 	}
 
-	obj := reconciler.cloneOfDeployed(reflect.TypeFor[corev1.ConfigMap](), resourceName.Name)
-	if obj != nil {
-		existing := obj.(*corev1.ConfigMap)
-		// found existing (immuable) map with sha in the name
+	if existing := cloneOfDeployedAs[corev1.ConfigMap](reconciler, resourceName.Name); existing != nil {
 		reconciler.log.V(1).Info("Requesting configMap for broker properties", "name", resourceName.Name)
 		reconciler.trackDesired(existing)
-
 		return resourceName.Name, false, existing.BinaryData, nil
 	}
 
-	var desired *corev1.Secret
 	resourceName = getPropertiesResourceNsNameForBroker(customResource)
-
-	obj = reconciler.cloneOfDeployed(reflect.TypeFor[corev1.Secret](), resourceName.Name)
-	if obj != nil {
-		desired = obj.(*corev1.Secret)
-	}
+	desired := cloneOfDeployedAs[corev1.Secret](reconciler, resourceName.Name)
 
 	data := brokerproperties.BrokerPropertiesData(reconciler.customResource.Spec.BrokerProperties)
 
@@ -2017,11 +1980,8 @@ func (reconciler *BrokerReconcilerImpl) ensureSidecarConfig(client rtclient.Clie
 	cr := reconciler.customResource
 	sidecarName := cr.Name + sidecarSecretSuffix
 
-	var desired *corev1.Secret
-	obj := reconciler.cloneOfDeployed(reflect.TypeFor[corev1.Secret](), sidecarName)
-	if obj != nil {
-		desired = obj.(*corev1.Secret)
-	} else {
+	desired := cloneOfDeployedAs[corev1.Secret](reconciler, sidecarName)
+	if desired == nil {
 		desired = &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      sidecarName,
