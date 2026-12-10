@@ -80,35 +80,19 @@ var _ = Describe("broker controller unit", func() {
 		var reconciler2 *BrokerReconcilerImpl
 
 		BeforeEach(func() {
-			certPEM, keyPEM := mustGenerateKeyPairCN("test")
-
 			ns := "test"
 			cr := &v1beta2.Broker{
 				ObjectMeta: v1.ObjectMeta{Name: "my-broker", Namespace: ns},
 			}
 
-			operandSecret := &corev1.Secret{
-				ObjectMeta: v1.ObjectMeta{Name: common.DefaultOperandCertSecretName, Namespace: ns},
-				Data:       map[string][]byte{"tls.crt": certPEM, "tls.key": keyPEM},
-			}
-			operatorCert := &corev1.Secret{
-				ObjectMeta: v1.ObjectMeta{Name: common.DefaultOperatorCertSecretName, Namespace: ns},
-				Data:       map[string][]byte{"tls.crt": certPEM, "tls.key": keyPEM},
-			}
-			operatorCA := &corev1.Secret{
-				ObjectMeta: v1.ObjectMeta{Name: common.DefaultOperatorCASecretName, Namespace: ns},
-				Data:       map[string][]byte{"ca.pem": certPEM},
-			}
-
 			common.SetOperatorNameSpace(ns)
 			DeferCleanup(common.UnsetOperatorNameSpace)
 
-			localClient := fake.NewClientBuilder().WithObjects(operandSecret, operatorCert, operatorCA).Build()
 			r := NewBrokerReconciler(&NillCluster{}, ctrl.Log, isOpenshift)
 			namer := MakeNamersForBroker(cr)
 
-			reconciler1 := NewBrokerReconcilerImpl(cr, r, ctrl.Log)
-			firstPTS, err := reconciler1.PodTemplateSpecForCR(cr, *namer, &appsv1.StatefulSet{}, localClient)
+			reconciler1 := NewBrokerReconcilerImpl(cr, *MakeNamersForBroker(cr), r, ctrl.Log)
+			firstPTS, err := reconciler1.PodTemplateSpecForCR(&appsv1.StatefulSet{})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(firstPTS.Spec.InitContainers).To(HaveLen(1), "should have one sidecar init container")
 
@@ -135,8 +119,8 @@ var _ = Describe("broker controller unit", func() {
 			applyServerSideDefaults(deployed.Spec.Template.Spec.Containers)
 
 			currentClone := deployed.DeepCopy()
-			reconciler2 = NewBrokerReconcilerImpl(cr, r, ctrl.Log)
-			secondPTS, err := reconciler2.PodTemplateSpecForCR(cr, *namer, currentClone, localClient)
+			reconciler2 = NewBrokerReconcilerImpl(cr, *MakeNamersForBroker(cr), r, ctrl.Log)
+			secondPTS, err := reconciler2.PodTemplateSpecForCR(currentClone)
 			Expect(err).NotTo(HaveOccurred())
 
 			requested = &appsv1.StatefulSet{
@@ -450,10 +434,10 @@ var _ = Describe("broker controller unit", func() {
 				Version: "1",
 				Files:   map[string]propertyFile{"broker.properties": {Alder32: checksum}},
 			}
-			ri, cr, fakeClient := newReconcilerWithStatus(map[string]propertiesStatus{
+			ri, _, _ := newReconcilerWithStatus(map[string]propertiesStatus{
 				"broker.properties": {Alder32: checksum},
 			})
-			result := ri.checkProjectionStatus(cr, fakeClient, proj, extractStatus)
+			result := ri.checkProjectionStatus(proj, extractStatus)
 			Expect(result).To(BeNil())
 		})
 
@@ -463,10 +447,10 @@ var _ = Describe("broker controller unit", func() {
 				Version: "1",
 				Files:   map[string]propertyFile{"broker.properties": {Alder32: checksum}},
 			}
-			ri, cr, fakeClient := newReconcilerWithStatus(map[string]propertiesStatus{
+			ri, _, _ := newReconcilerWithStatus(map[string]propertiesStatus{
 				"broker.properties": {Alder32: "99999"},
 			})
-			result := ri.checkProjectionStatus(cr, fakeClient, proj, extractStatus)
+			result := ri.checkProjectionStatus(proj, extractStatus)
 			Expect(result).NotTo(BeNil())
 			_, ok := result.(statusOutOfSyncError)
 			Expect(ok).To(BeTrue(), "expected statusOutOfSyncError, got %T", result)
@@ -478,7 +462,7 @@ var _ = Describe("broker controller unit", func() {
 				Version: "1",
 				Files:   map[string]propertyFile{"broker.properties": {Alder32: checksum}},
 			}
-			ri, cr, fakeClient := newReconcilerWithStatus(map[string]propertiesStatus{
+			ri, _, _ := newReconcilerWithStatus(map[string]propertiesStatus{
 				"broker.properties": {
 					Alder32: checksum,
 					ApplyErrors: []applyError{
@@ -486,7 +470,7 @@ var _ = Describe("broker controller unit", func() {
 					},
 				},
 			})
-			result := ri.checkProjectionStatus(cr, fakeClient, proj, extractStatus)
+			result := ri.checkProjectionStatus(proj, extractStatus)
 			Expect(result).NotTo(BeNil())
 			_, ok := result.(inSyncApplyError)
 			Expect(ok).To(BeTrue(), "expected inSyncApplyError, got %T", result)
@@ -503,10 +487,10 @@ var _ = Describe("broker controller unit", func() {
 					"_prometheus_exporter.yaml": {Alder32: "ignored"},
 				},
 			}
-			ri, cr, fakeClient := newReconcilerWithStatus(map[string]propertiesStatus{
+			ri, _, _ := newReconcilerWithStatus(map[string]propertiesStatus{
 				"broker.properties": {Alder32: checksum},
 			})
-			result := ri.checkProjectionStatus(cr, fakeClient, proj, extractStatus)
+			result := ri.checkProjectionStatus(proj, extractStatus)
 			Expect(result).To(BeNil(), "underscore-prefixed files should not cause missing key errors")
 		})
 
@@ -519,10 +503,10 @@ var _ = Describe("broker controller unit", func() {
 					"other.properties":  {Alder32: "other"},
 				},
 			}
-			ri, cr, fakeClient := newReconcilerWithStatus(map[string]propertiesStatus{
+			ri, _, _ := newReconcilerWithStatus(map[string]propertiesStatus{
 				"broker.properties": {Alder32: checksum},
 			})
-			result := ri.checkProjectionStatus(cr, fakeClient, proj, extractStatus)
+			result := ri.checkProjectionStatus(proj, extractStatus)
 			Expect(result).NotTo(BeNil())
 			_, ok := result.(statusOutOfSyncMissingKeyError)
 			Expect(ok).To(BeTrue(), "expected statusOutOfSyncMissingKeyError, got %T", result)
@@ -533,35 +517,19 @@ var _ = Describe("broker controller unit", func() {
 		var pts *corev1.PodTemplateSpec
 
 		BeforeEach(func() {
-			certPEM, keyPEM := mustTestKeyPairGinkgo()
-
 			ns := "test"
 			cr := &v1beta2.Broker{
 				ObjectMeta: v1.ObjectMeta{Name: "my-broker", Namespace: ns},
 			}
 
-			operandSecret := &corev1.Secret{
-				ObjectMeta: v1.ObjectMeta{Name: common.DefaultOperandCertSecretName, Namespace: ns},
-				Data:       map[string][]byte{"tls.crt": certPEM, "tls.key": keyPEM},
-			}
-			operatorCert := &corev1.Secret{
-				ObjectMeta: v1.ObjectMeta{Name: common.DefaultOperatorCertSecretName, Namespace: ns},
-				Data:       map[string][]byte{"tls.crt": certPEM, "tls.key": keyPEM},
-			}
-			operatorCA := &corev1.Secret{
-				ObjectMeta: v1.ObjectMeta{Name: common.DefaultOperatorCASecretName, Namespace: ns},
-				Data:       map[string][]byte{"ca.pem": certPEM},
-			}
-
 			common.SetOperatorNameSpace(ns)
 			DeferCleanup(common.UnsetOperatorNameSpace)
 
-			localClient := fake.NewClientBuilder().WithObjects(operandSecret, operatorCert, operatorCA).Build()
-			reconciler := NewBrokerReconcilerImpl(cr, NewBrokerReconciler(&NillCluster{}, ctrl.Log, isOpenshift), ctrl.Log)
 			namer := MakeNamersForBroker(cr)
+			reconciler := NewBrokerReconcilerImpl(cr, *namer, NewBrokerReconciler(&NillCluster{}, ctrl.Log, isOpenshift), ctrl.Log)
 
 			var err error
-			pts, err = reconciler.PodTemplateSpecForCR(cr, *namer, &appsv1.StatefulSet{}, localClient)
+			pts, err = reconciler.PodTemplateSpecForCR(&appsv1.StatefulSet{})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(pts).NotTo(BeNil())
 		})
@@ -697,7 +665,7 @@ var _ = Describe("broker controller unit", func() {
 		}
 
 		r := NewBrokerReconciler(&NillCluster{}, ctrl.Log, isOpenshift)
-		ri := NewBrokerReconcilerImpl(cr, r, ctrl.Log)
+		ri := NewBrokerReconcilerImpl(cr, *MakeNamersForBroker(cr), r, ctrl.Log)
 		result := ri.brokerPropertiesConfigSystemPropValue("/config/", "my-resource")
 		Expect(strings.Contains(result, "EXTRA_BROKER_PROPERTIES")).To(BeFalse(),
 			"brokerPropertiesConfigSystemPropValue must not contain the token when EXTRA_BROKER_PROPERTIES is unset")
@@ -732,7 +700,7 @@ var _ = Describe("broker controller unit", func() {
 		Expect(found).To(BeTrue(), "EXTRA_BROKER_PROPERTIES with user value must be in env array")
 
 		r := NewBrokerReconciler(&NillCluster{}, ctrl.Log, isOpenshift)
-		ri := NewBrokerReconcilerImpl(cr, r, ctrl.Log)
+		ri := NewBrokerReconcilerImpl(cr, *MakeNamersForBroker(cr), r, ctrl.Log)
 		result := ri.brokerPropertiesConfigSystemPropValue("/config/", "my-resource")
 		Expect(strings.HasSuffix(result, ",${EXTRA_BROKER_PROPERTIES}")).To(BeTrue(),
 			"brokerPropertiesConfigSystemPropValue must end with ,${EXTRA_BROKER_PROPERTIES} when user has set it")
@@ -744,7 +712,7 @@ var _ = Describe("broker controller unit", func() {
 		}
 
 		r := NewBrokerReconciler(&NillCluster{}, ctrl.Log, isOpenshift)
-		ri := NewBrokerReconcilerImpl(cr, r, ctrl.Log)
+		ri := NewBrokerReconcilerImpl(cr, *MakeNamersForBroker(cr), r, ctrl.Log)
 		result := ri.brokerPropertiesConfigSystemPropValue("/config/", "my-resource")
 		Expect(result).To(Equal("-Dbroker.properties=/config/my-resource/"),
 			"the directory must be loaded so the restricted *.json entries next to broker.properties apply")
@@ -761,7 +729,7 @@ var _ = Describe("broker controller unit", func() {
 		}
 
 		r := NewBrokerReconciler(&NillCluster{}, ctrl.Log, isOpenshift)
-		ri := NewBrokerReconcilerImpl(cr, r, ctrl.Log)
+		ri := NewBrokerReconcilerImpl(cr, *MakeNamersForBroker(cr), r, ctrl.Log)
 		result := ri.brokerPropertiesConfigSystemPropValue("/config/", "my-resource")
 		Expect(result).To(Equal("-Dbroker.properties=/config/my-resource/," + common.SecretPathBase + "my" + common.BrokerPropsSuffix + "/"))
 		Expect(result).NotTo(ContainSubstring("STATEFUL_SET_ORDINAL"))
@@ -836,7 +804,7 @@ var _ = Describe("broker controller unit", func() {
 				Expect(found).To(BeTrue(), "EXTRA_BROKER_PROPERTIES with valueFrom must be in env array")
 
 				r := NewBrokerReconciler(&NillCluster{}, ctrl.Log, isOpenshift)
-				ri := NewBrokerReconcilerImpl(cr, r, ctrl.Log)
+				ri := NewBrokerReconcilerImpl(cr, *MakeNamersForBroker(cr), r, ctrl.Log)
 				result := ri.brokerPropertiesConfigSystemPropValue("/config/", "my-resource")
 				Expect(strings.HasSuffix(result, ",${EXTRA_BROKER_PROPERTIES}")).To(BeTrue(),
 					"brokerPropertiesConfigSystemPropValue must end with ,${EXTRA_BROKER_PROPERTIES}")
@@ -926,7 +894,8 @@ var _ = Describe("broker controller unit", func() {
 			Scheme: s,
 			log:    ctrl.Log,
 		}
-		reconciler := NewBrokerReconcilerImpl(cr, r, ctrl.Log)
+		reconciler := NewBrokerReconcilerImpl(cr, *MakeNamersForBroker(cr), r, ctrl.Log)
+		reconciler.client = cl
 
 		sidecarName := crName + sidecarSecretSuffix
 		deployedSecret := &corev1.Secret{
@@ -947,7 +916,7 @@ var _ = Describe("broker controller unit", func() {
 			secretType: {deployedSecret},
 		}
 
-		err := reconciler.ensureSidecarConfig(cl)
+		err := reconciler.ensureSidecarConfig()
 		Expect(err).NotTo(HaveOccurred())
 
 		desired := reconciler.getFromDesired(reflect.TypeOf(&corev1.Secret{}), sidecarName)

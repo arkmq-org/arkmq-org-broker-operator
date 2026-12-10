@@ -23,7 +23,6 @@ import (
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/resources/pods"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/resources/secrets"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/resources/serviceports"
-	ss "github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/resources/statefulsets"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/templates"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/utils/common"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/utils/jolokia_client"
@@ -37,7 +36,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/strategicpatch"
 	ctrl "sigs.k8s.io/controller-runtime"
 
@@ -137,15 +135,15 @@ func (r *BrokerReconciler) Reconcile(ctx context.Context, request ctrl.Request) 
 	}
 
 	namer := MakeNamersForBroker(customResource)
-	reconciler := NewBrokerReconcilerImpl(customResource, r, reqLog)
+	reconciler := NewBrokerReconcilerImpl(customResource, *namer, r, reqLog)
 
-	valid, requeueRequest := reconciler.validate(customResource, r.Client)
+	valid, requeueRequest := reconciler.validate()
 	if valid {
 
 		if !reconcileBlocked {
-			err = reconciler.Process(customResource, *namer, r.Client, r.Scheme)
+			err = reconciler.Process()
 		}
-		if reconciler.ProcessBrokerStatus(customResource, r.Client, r.Scheme) {
+		if reconciler.ProcessBrokerStatus() {
 			requeueRequest = true
 		}
 	}
@@ -308,7 +306,9 @@ type BrokerReconcilerImpl struct {
 	deployed           map[reflect.Type][]rtclient.Object
 	log                logr.Logger
 	customResource     *v1beta2.Broker
+	client             rtclient.Client
 	scheme             *runtime.Scheme
+	namer              common.Namers
 	isOnOpenShift      bool
 	jolokiaEndpoints   []*jolokia_client.JkInfo
 	cachedBrokerStatus map[string]any
@@ -329,11 +329,13 @@ func countOfDeployedBroker(reconciler *BrokerReconcilerImpl) (total int) {
 	return total
 }
 
-func NewBrokerReconcilerImpl(customResource *v1beta2.Broker, parent *BrokerReconciler, logger logr.Logger) *BrokerReconcilerImpl {
+func NewBrokerReconcilerImpl(customResource *v1beta2.Broker, namer common.Namers, parent *BrokerReconciler, logger logr.Logger) *BrokerReconcilerImpl {
 	return &BrokerReconcilerImpl{
 		log:                logger,
 		customResource:     customResource,
+		client:             parent.Client,
 		scheme:             parent.Scheme,
+		namer:              namer,
 		requestedResources: make(map[reflect.Type]map[string]rtclient.Object),
 		isOnOpenShift:      parent.isOnOpenShift,
 		cachedBrokerStatus: make(map[string]any),
@@ -341,52 +343,41 @@ func NewBrokerReconcilerImpl(customResource *v1beta2.Broker, parent *BrokerRecon
 	}
 }
 
-func (reconciler *BrokerReconcilerImpl) Process(customResource *v1beta2.Broker, namer common.Namers, client rtclient.Client, scheme *runtime.Scheme) error {
+func (reconciler *BrokerReconcilerImpl) Process() error {
 
-	reconciler.log.V(1).Info("Processing...", "CR ver", customResource.ResourceVersion, "CR Gen", customResource.Generation)
+	reconciler.log.V(1).Info("Processing...", "CR ver", reconciler.customResource.ResourceVersion, "CR Gen", reconciler.customResource.Generation)
 
-	reconciler.CurrentDeployedResources(customResource, client)
+	reconciler.CurrentDeployedResources()
 
-	if err := reconciler.ensureSidecarConfig(client); err != nil {
+	if err := reconciler.ensureSidecarConfig(); err != nil {
+		return err
+	}
+	if err := reconciler.buildDesiredResources(); err != nil {
+		return err
+	}
+	return reconciler.ProcessResources()
+}
+
+func (reconciler *BrokerReconcilerImpl) buildDesiredResources() error {
+
+	cr := reconciler.customResource
+
+	desiredStatefulSet, err := reconciler.buildStatefulSet()
+	if err != nil {
 		return err
 	}
 
-	// currentStateful Set is a clone of what exists if already deployed
-	// what follows should transform the resources using the crd
-	// if the transformation results in some change, process resources will respect that
-	// comparisons should not be necessary, leave that to process resources
-	desiredStatefulSet, err := reconciler.ProcessStatefulSet(customResource, namer, client)
-	if err != nil {
-		//reconciler.log.Error(err, "Error processing stafulset")
-		return fmt.Errorf("failed to process stateful set, %w", err)
-	}
-
-	requestedReplicas := common.DefaultDeploymentSize
-	desiredStatefulSet.Spec.Replicas = &requestedReplicas
-	if customResource.Spec.PodDisruptionBudget != nil {
-		reconciler.applyPodDisruptionBudget(customResource)
-	}
-
-	if common.BrokerNetworkPolicyEnabled() {
-		reconciler.applyNetworkPolicy(customResource)
-	}
-
-	// mods to env var values sourced from secrets are not detected by process resources
-	// track updates in trigger env var that has a total checksum
 	trackSecretCheckSumInEnvVar(common.ToResourceList(reconciler.requestedResources), desiredStatefulSet.Spec.Template.Spec.Containers)
-
 	reconciler.trackDesired(desiredStatefulSet)
 
-	// this will apply any deltas/updates
-	err = reconciler.ProcessResources(customResource, client, scheme)
-
-	if err != nil {
-		reconciler.log.Error(err, "Error processing resources")
+	if cr.Spec.PodDisruptionBudget != nil {
+		reconciler.applyPodDisruptionBudget()
+	}
+	if common.BrokerNetworkPolicyEnabled() {
+		reconciler.applyNetworkPolicy()
 	}
 
-	reconciler.log.V(1).Info("Reconciler processing...complete", "CR ver", customResource.ResourceVersion, "CR Gen", customResource.Generation)
-	// we don't requeue
-	return err
+	return nil
 }
 
 func (reconciler *BrokerReconcilerImpl) cloneOfDeployed(kind reflect.Type, name string) rtclient.Object {
@@ -414,31 +405,57 @@ func (reconciler *BrokerReconcilerImpl) getFromDeployed(kind reflect.Type, name 
 	return nil
 }
 
-func (reconciler *BrokerReconcilerImpl) ProcessStatefulSet(customResource *v1beta2.Broker, namer common.Namers, client rtclient.Client) (*appsv1.StatefulSet, error) {
+func (reconciler *BrokerReconcilerImpl) buildStatefulSet() (*appsv1.StatefulSet, error) {
 
-	ssName := namer.SsNameBuilder.Name()
-	currentStatefulSet := cloneOfDeployedAs[appsv1.StatefulSet](reconciler, ssName)
+	cr := reconciler.customResource
+	ssName := reconciler.namer.SsNameBuilder.Name()
+	desired := cloneOfDeployedAs[appsv1.StatefulSet](reconciler, ssName)
+	if desired == nil {
+		desired = &appsv1.StatefulSet{
+			TypeMeta: metav1.TypeMeta{
+				Kind:       "StatefulSet",
+				APIVersion: "apps/v1",
+			},
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      ssName,
+				Namespace: cr.Namespace,
+			},
+		}
+	}
 
-	reconciler.log.V(2).Info("Reconciling desired statefulset", "name", ssName, "current", currentStatefulSet)
-	currentStatefulSet, err := reconciler.StatefulSetForCR(customResource, namer, currentStatefulSet, client)
+	labels := reconciler.namer.LabelBuilder.Labels()
+	desired.Labels = labels
+	desired.Spec.ServiceName = reconciler.namer.SvcHeadlessNameBuilder.Name()
+	desired.Spec.Selector = &metav1.LabelSelector{MatchLabels: labels}
+	replicas := int32(1)
+	desired.Spec.Replicas = &replicas
+	if cr.Spec.RevisionHistoryLimit != nil {
+		desired.Spec.RevisionHistoryLimit = cr.Spec.RevisionHistoryLimit
+	}
+
+	podTemplateSpec, err := reconciler.PodTemplateSpecForCR(desired)
 	if err != nil {
-		return nil, fmt.Errorf("error creating stateful set, %w", err)
+		return nil, err
 	}
+	desired.Spec.Template = *podTemplateSpec
 
-	labels := namer.LabelBuilder.Labels()
-	headlessName := namer.SvcHeadlessNameBuilder.Name()
+	pvcTemplates, err := reconciler.PersistentVolumeClaimArrayForCR(desired.Spec)
+	if err != nil {
+		return nil, err
+	}
+	desired.Spec.VolumeClaimTemplates = pvcTemplates
+
+	headlessName := reconciler.namer.SvcHeadlessNameBuilder.Name()
 	existing := cloneOfDeployedAs[corev1.Service](reconciler, headlessName)
-	reconciler.trackDesired(svc.NewHeadlessServiceForCR2(client, headlessName, customResource.Namespace, serviceports.GetDefaultPorts(true), labels, existing))
+	reconciler.trackDesired(svc.NewHeadlessServiceForCR2(reconciler.client, headlessName, cr.Namespace, serviceports.GetDefaultPorts(true), labels, existing))
 
-	if customResource.Spec.RevisionHistoryLimit != nil {
-		currentStatefulSet.Spec.RevisionHistoryLimit = customResource.Spec.RevisionHistoryLimit
-	}
-	return currentStatefulSet, nil
+	return desired, nil
 }
 
-func (reconciler *BrokerReconcilerImpl) applyPodDisruptionBudget(customResource *v1beta2.Broker) {
+func (reconciler *BrokerReconcilerImpl) applyPodDisruptionBudget() {
 
-	desired := cloneOfDeployedAs[policyv1.PodDisruptionBudget](reconciler, customResource.Name+"-pdb")
+	cr := reconciler.customResource
+	desired := cloneOfDeployedAs[policyv1.PodDisruptionBudget](reconciler, cr.Name+"-pdb")
 	if desired == nil {
 		desired = &policyv1.PodDisruptionBudget{
 			TypeMeta: metav1.TypeMeta{
@@ -446,13 +463,13 @@ func (reconciler *BrokerReconcilerImpl) applyPodDisruptionBudget(customResource 
 				Kind:       "PodDisruptionBudget",
 			},
 			ObjectMeta: metav1.ObjectMeta{
-				Name:      customResource.Name + "-pdb",
-				Namespace: customResource.Namespace,
+				Name:      cr.Name + "-pdb",
+				Namespace: cr.Namespace,
 			},
 		}
 	}
-	desired.Spec = *customResource.Spec.PodDisruptionBudget.DeepCopy()
-	matchLabels := map[string]string{selectors.LabelAppKubernetesInstance: customResource.Name}
+	desired.Spec = *cr.Spec.PodDisruptionBudget.DeepCopy()
+	matchLabels := map[string]string{selectors.LabelAppKubernetesInstance: cr.Name}
 
 	desired.Spec.Selector = &metav1.LabelSelector{
 		MatchLabels: matchLabels,
@@ -461,13 +478,14 @@ func (reconciler *BrokerReconcilerImpl) applyPodDisruptionBudget(customResource 
 	reconciler.trackDesired(desired)
 }
 
-func (reconciler *BrokerReconcilerImpl) applyNetworkPolicy(customResource *v1beta2.Broker) {
-	existing := cloneOfDeployedAs[netv1.NetworkPolicy](reconciler, customResource.Name+"-netpol")
-	reconciler.trackDesired(networkpolicies.NewNetworkPolicy(existing, customResource.Name, customResource.Namespace, true, nil))
+func (reconciler *BrokerReconcilerImpl) applyNetworkPolicy() {
+	cr := reconciler.customResource
+	existing := cloneOfDeployedAs[netv1.NetworkPolicy](reconciler, cr.Name+"-netpol")
+	reconciler.trackDesired(networkpolicies.NewNetworkPolicy(existing, cr.Name, cr.Namespace, true, nil))
 }
 
-func (reconciler *BrokerReconcilerImpl) ServiceDefinitionForCR(serviceName types.NamespacedName, client rtclient.Client, nameSuffix string, portNumber int32, selectorLabels map[string]string, labels map[string]string) *corev1.Service {
-	return svc.NewServiceDefinitionForCR(serviceName, client, nameSuffix, portNumber, selectorLabels, labels, cloneOfDeployedAs[corev1.Service](reconciler, serviceName.Name))
+func (reconciler *BrokerReconcilerImpl) ServiceDefinitionForCR(serviceName types.NamespacedName, nameSuffix string, portNumber int32, selectorLabels map[string]string, labels map[string]string) *corev1.Service {
+	return svc.NewServiceDefinitionForCR(serviceName, reconciler.client, nameSuffix, portNumber, selectorLabels, labels, cloneOfDeployedAs[corev1.Service](reconciler, serviceName.Name))
 }
 
 func (reconciler *BrokerReconcilerImpl) trackDesired(desired rtclient.Object) {
@@ -596,26 +614,17 @@ func formatTemplatedStringForBroker(customResource *v1beta2.Broker, template str
 	return template
 }
 
-func (reconciler *BrokerReconcilerImpl) CurrentDeployedResources(customResource *v1beta2.Broker, client rtclient.Client) {
+func (reconciler *BrokerReconcilerImpl) CurrentDeployedResources() {
 	var err error
-	if customResource.Spec.PersistenceEnabled {
-		pvcKey := types.NamespacedName{
-			Namespace: customResource.Namespace,
-			Name:      customResource.Name + "-" + namer.CrToSS(customResource.Name) + "-0",
-		}
-		brokervolumes.RemovePVCOwnerRef(pvcKey, customResource.UID, client, reconciler.log)
-	}
 
-	reconciler.deployed, err = brokerstatus.GetDeployedResources(customResource, client, reconciler.isOnOpenShift)
+	reconciler.deployed, err = brokerstatus.GetDeployedResources(reconciler.customResource, reconciler.client, reconciler.isOnOpenShift)
 	if err != nil {
 		reconciler.log.Error(err, "error getting deployed resources")
 		return
 	}
 
-	// track persisted cr secret
 	for _, secret := range reconciler.deployed[reflect.TypeFor[corev1.Secret]()] {
 		if strings.HasPrefix(secret.GetName(), "secret-broker-") {
-			// track this as it is managed by the controller state machine, not by reconcile
 			reconciler.trackDesired(secret)
 		}
 	}
@@ -627,10 +636,11 @@ func (reconciler *BrokerReconcilerImpl) CurrentDeployedResources(customResource 
 	}
 }
 
-func (reconciler *BrokerReconcilerImpl) ProcessResources(customResource *v1beta2.Broker, client rtclient.Client, scheme *runtime.Scheme) (err error) {
+func (reconciler *BrokerReconcilerImpl) ProcessResources() (err error) {
 
+	cr := reconciler.customResource
 	for _, requested := range common.ToResourceList(reconciler.requestedResources) {
-		requested.SetNamespace(customResource.Namespace)
+		requested.SetNamespace(cr.Namespace)
 		if err = reconciler.applyTemplates(requested); err != nil {
 			return err
 		}
@@ -652,45 +662,39 @@ func (reconciler *BrokerReconcilerImpl) ProcessResources(customResource *v1beta2
 	for _, resourceType := range getOrderedTypeList() {
 		delta, ok := deltas[resourceType]
 		if !ok {
-			// not all types will have deltas
 			continue
 		}
 		reconciler.log.V(1).Info("", "instances of ", resourceType, "Will create ", len(delta.Added), "update ", len(delta.Updated), "and delete", len(delta.Removed))
 
 		for index := range delta.Added {
-			resourceToAdd := delta.Added[index]
-			trackError(&compositeError, reconciler.createResource(customResource, client, scheme, resourceToAdd, resourceType))
+			trackError(&compositeError, reconciler.createResource(delta.Added[index], resourceType))
 		}
 		for index := range delta.Updated {
-			resourceToUpdate := delta.Updated[index]
-			trackError(&compositeError, reconciler.updateResource(client, resourceToUpdate, resourceType))
+			trackError(&compositeError, reconciler.updateResource(delta.Updated[index], resourceType))
 		}
 		for index := range delta.Removed {
-			resourceToRemove := delta.Removed[index]
-			trackError(&compositeError, reconciler.deleteResource(client, resourceToRemove, resourceType))
+			trackError(&compositeError, reconciler.deleteResource(delta.Removed[index], resourceType))
 		}
 	}
 
-	// Check for matched resource templates and status condition update
 	var unmatchedIndices []int
-	for i := range customResource.Spec.ResourceTemplates {
+	for i := range cr.Spec.ResourceTemplates {
 		if !reconciler.matchedTemplates[i] {
 			unmatchedIndices = append(unmatchedIndices, i)
 		}
 	}
 
 	if len(unmatchedIndices) > 0 {
-		validationCondition := meta.FindStatusCondition(customResource.Status.Conditions, v1beta2.ValidConditionType)
+		validationCondition := meta.FindStatusCondition(cr.Status.Conditions, v1beta2.ValidConditionType)
 
-		// Only set to Unknown if there is no fatal validation error
 		if validationCondition == nil || validationCondition.Status != metav1.ConditionFalse {
 			message := fmt.Sprintf("ResourceTemplate at index %d did not match any operator-generated resources", unmatchedIndices[0])
-			meta.SetStatusCondition(&customResource.Status.Conditions, metav1.Condition{
+			meta.SetStatusCondition(&cr.Status.Conditions, metav1.Condition{
 				Type:               v1beta2.ValidConditionType,
 				Status:             metav1.ConditionUnknown,
 				Reason:             v1beta2.ValidConditionUnknownReason,
 				Message:            message,
-				ObservedGeneration: customResource.Generation,
+				ObservedGeneration: cr.Generation,
 			})
 		}
 	}
@@ -698,8 +702,6 @@ func (reconciler *BrokerReconcilerImpl) ProcessResources(customResource *v1beta2
 	if len(compositeError) == 0 {
 		return nil
 	} else {
-		// maybe errors.Join in go1.20
-		// using %q(uote) to keep errors separate
 		return fmt.Errorf("%q", compositeError)
 	}
 }
@@ -708,7 +710,7 @@ func (reconciler *BrokerReconcilerImpl) CompareMetaAndSpec(deployed, requested r
 
 	isEqual := equalObjectMeta(deployed, requested) &&
 		equality.Semantic.DeepEqual(specOf(deployed), specOf(requested)) &&
-		reconciler.ensureOwnerReferenceAPIVersion(reconciler.customResource, deployed, requested)
+		reconciler.ensureOwnerReferenceAPIVersion(deployed, requested)
 	if !isEqual {
 		reconciler.log.V(0).Info("unequal", "deployed", &deployed, "requested", &requested)
 	}
@@ -718,7 +720,7 @@ func (reconciler *BrokerReconcilerImpl) CompareMetaAndSpec(deployed, requested r
 func (reconciler *BrokerReconcilerImpl) CompareSecret(deployed, requested rtclient.Object) bool {
 
 	isEqual := equalObjectMeta(deployed, requested) &&
-		reconciler.ensureOwnerReferenceAPIVersion(reconciler.customResource, deployed, requested)
+		reconciler.ensureOwnerReferenceAPIVersion(deployed, requested)
 	if isEqual {
 		deployedSecret := deployed.(*corev1.Secret)
 		requestedSecret := requested.(*corev1.Secret)
@@ -739,36 +741,20 @@ func (reconciler *BrokerReconcilerImpl) CompareSecret(deployed, requested rtclie
 func (reconciler *BrokerReconcilerImpl) CompareConfigMap(deployed, requested rtclient.Object) bool {
 	// our single configMap is immutable, the name indicates a change
 	return deployed.GetName() == requested.GetName() &&
-		reconciler.ensureOwnerReferenceAPIVersion(reconciler.customResource, deployed, requested)
+		reconciler.ensureOwnerReferenceAPIVersion(deployed, requested)
 }
 
 // resourceTemplate means we can modify labels and annotatins so we need to
 // respect those in our comparison logic
 
-func (reconciler *BrokerReconcilerImpl) createResource(customResource *v1beta2.Broker, client rtclient.Client, scheme *runtime.Scheme, requested rtclient.Object, kind reflect.Type) error {
-	reconciler.log.V(1).Info("Adding delta resources, i.e. creating ", "name ", requested.GetName(), "of kind ", kind)
-	return reconciler.createRequestedResource(customResource, client, scheme, requested, kind)
-}
-
-func (reconciler *BrokerReconcilerImpl) updateResource(client rtclient.Client, requested rtclient.Object, kind reflect.Type) error {
-	reconciler.log.V(1).Info("Updating delta resources, i.e. updating ", "name ", requested.GetName(), "of kind ", kind)
-	return reconciler.updateRequestedResource(client, requested, kind)
-
-}
-
-func (reconciler *BrokerReconcilerImpl) deleteResource(client rtclient.Client, requested rtclient.Object, kind reflect.Type) error {
-	reconciler.log.V(1).Info("Deleting delta resources, i.e. removing ", "name ", requested.GetName(), "of kind ", kind)
-	return reconciler.deleteRequestedResource(client, requested, kind)
-}
-
-func (reconciler *BrokerReconcilerImpl) createRequestedResource(customResource *v1beta2.Broker, client rtclient.Client, scheme *runtime.Scheme, requested rtclient.Object, kind reflect.Type) error {
+func (reconciler *BrokerReconcilerImpl) createResource(requested rtclient.Object, kind reflect.Type) error {
 	reconciler.log.V(1).Info("Creating ", "kind ", kind, "named ", requested.GetName())
-	return resources.Create(customResource, client, scheme, requested)
+	return resources.Create(reconciler.customResource, reconciler.client, reconciler.scheme, requested)
 }
 
-func (reconciler *BrokerReconcilerImpl) updateRequestedResource(client rtclient.Client, requested rtclient.Object, kind reflect.Type) error {
+func (reconciler *BrokerReconcilerImpl) updateResource(requested rtclient.Object, kind reflect.Type) error {
 	var updateError error
-	if updateError = resources.Update(client, requested); updateError == nil {
+	if updateError = resources.Update(reconciler.client, requested); updateError == nil {
 		reconciler.log.V(1).Info("Updated", "kind ", kind, "named ", requested.GetName())
 	} else {
 		reconciler.log.V(0).Info("Update Failed", "kind ", kind, "named ", requested.GetName(), "error ", updateError)
@@ -776,19 +762,17 @@ func (reconciler *BrokerReconcilerImpl) updateRequestedResource(client rtclient.
 	return updateError
 }
 
-func (reconciler *BrokerReconcilerImpl) deleteRequestedResource(client rtclient.Client, requested rtclient.Object, kind reflect.Type) error {
-
-	var deleteError error
-	if deleteError := resources.Delete(client, requested); deleteError == nil {
-		reconciler.log.V(2).Info("Deleted", "kind", kind, " named ", requested.GetName())
-	} else {
+func (reconciler *BrokerReconcilerImpl) deleteResource(requested rtclient.Object, kind reflect.Type) error {
+	if deleteError := resources.Delete(reconciler.client, requested); deleteError != nil {
 		reconciler.log.Error(deleteError, "Delete Failed", "kind", kind, " named ", requested.GetName())
+		return deleteError
 	}
-	return deleteError
+	reconciler.log.V(2).Info("Deleted", "kind", kind, " named ", requested.GetName())
+	return nil
 }
 
-// older version of the operator would drop the owner reference, we need to adopt such secrets and update them
-func (reconciler *BrokerReconcilerImpl) ensureOwnerReferenceAPIVersion(cr *v1beta2.Broker, existing rtclient.Object, candidate rtclient.Object) bool {
+func (reconciler *BrokerReconcilerImpl) ensureOwnerReferenceAPIVersion(existing rtclient.Object, candidate rtclient.Object) bool {
+	cr := reconciler.customResource
 	ownerRefs := existing.GetOwnerReferences()
 	if len(ownerRefs) > 0 {
 		for i := range ownerRefs {
@@ -827,52 +811,46 @@ func MakeContainerPortsForBroker(cr *v1beta2.Broker) []corev1.ContainerPort {
 	return containerPorts
 }
 
-func (reconciler *BrokerReconcilerImpl) PodTemplateSpecForCR(customResource *v1beta2.Broker, namer common.Namers, currentStatefulSet *appsv1.StatefulSet, client rtclient.Client) (*corev1.PodTemplateSpec, error) {
+func (reconciler *BrokerReconcilerImpl) PodTemplateSpecForCR(currentStatefulSet *appsv1.StatefulSet) (*corev1.PodTemplateSpec, error) {
 
+	cr := reconciler.customResource
 	namespacedName := types.NamespacedName{
-		Name:      customResource.Name,
-		Namespace: customResource.Namespace,
+		Name:      cr.Name,
+		Namespace: cr.Namespace,
 	}
 
 	current := &currentStatefulSet.Spec.Template
 
-	terminationGracePeriodSeconds := int64(60)
-
-	// custom labels provided in CR applied only to the pod template spec
-	// note: work with a clone of the default labels to not modify defaults
 	labels := make(map[string]string)
-	maps.Copy(labels, namer.LabelBuilder.Labels())
-	if customResource.Spec.Labels != nil {
-		maps.Copy(labels, customResource.Spec.Labels)
+	maps.Copy(labels, reconciler.namer.LabelBuilder.Labels())
+	if cr.Spec.Labels != nil {
+		maps.Copy(labels, cr.Spec.Labels)
 	}
 
-	pts := pods.MakePodTemplateSpec(current, namespacedName, labels, customResource.Spec.Annotations)
+	pts := pods.MakePodTemplateSpec(current, namespacedName, labels, cr.Spec.Annotations)
 	podSpec := &pts.Spec
 
-	podSpec.ImagePullSecrets = customResource.Spec.ImagePullSecrets
+	podSpec.ImagePullSecrets = cr.Spec.ImagePullSecrets
 
-	container := containers.MakeContainer(podSpec, customResource.Name, brokerversion.ResolveImage(customResource, common.BrokerImageKey, reconciler.log), MakeEnvVarArrayForCRForBroker(customResource, namer))
+	container := containers.MakeContainer(podSpec, cr.Name, brokerversion.ResolveImage(cr, common.BrokerImageKey, reconciler.log), MakeEnvVarArrayForCRForBroker(cr, reconciler.namer))
 
-	container.Resources = customResource.Spec.Resources
+	container.Resources = cr.Spec.Resources
 
-	reconciler.configureContainerSecurityContext(container, customResource.Spec.ContainerSecurityContext)
+	reconciler.configureContainerSecurityContext(container, cr.Spec.ContainerSecurityContext)
 
 	container.TerminationMessagePolicy = corev1.TerminationMessageFallbackToLogsOnError
 
-	containerPorts := MakeContainerPortsForBroker(customResource)
+	containerPorts := MakeContainerPortsForBroker(cr)
 	if len(containerPorts) > 0 {
 		reconciler.log.V(1).Info("Adding new ports to main", "len", len(containerPorts))
 		container.Ports = containerPorts
 	}
 
-	reconciler.log.V(2).Info("Checking out extraMounts", "extra config", customResource.Spec.ExtraMounts)
+	reconciler.log.V(2).Info("Checking out extraMounts", "extra config", cr.Spec.ExtraMounts)
 
-	configMapsToMount := customResource.Spec.ExtraMounts.ConfigMaps
-	secretsToMount := customResource.Spec.ExtraMounts.Secrets
-	brokerPropertiesResourceName, isSecret, _, serr := reconciler.addResourceForBrokerProperties(customResource, namer)
-	if serr != nil {
-		return nil, serr
-	}
+	configMapsToMount := cr.Spec.ExtraMounts.ConfigMaps
+	secretsToMount := cr.Spec.ExtraMounts.Secrets
+	brokerPropertiesResourceName, isSecret, _ := reconciler.addResourceForBrokerProperties()
 	if isSecret {
 		secretsToMount = append(secretsToMount, brokerPropertiesResourceName)
 	} else {
@@ -880,45 +858,38 @@ func (reconciler *BrokerReconcilerImpl) PodTemplateSpecForCR(customResource *v1b
 	}
 
 	additionalSystemProps := []string{
-		// non boot jar isolation classpath
 		"-classpath /opt/amq/lib/*:/opt/amq/lib/extra/*",
-		// temp volume
 		"-Djava.io.tmpdir=/app/tmp",
-		// jvm options
 		"-XX:InitialRAMPercentage=70.0 -XX:MaxRAMPercentage=70.0 -XX:AutoBoxCacheMax=20000 -XX:+PrintClassHistogram -XX:+UseG1GC -XX:+UseStringDeduplication -Djava.net.preferIPv4Stack=true",
 	}
 
-	if customResource.Spec.LivenessProbe != nil {
-		container.LivenessProbe = reconciler.configureLivenessProbe(container, customResource.Spec.LivenessProbe)
-	} else {
-		container.LivenessProbe = nil
-	}
+	container.LivenessProbe = cr.Spec.LivenessProbe
 	extraVolumes, extraVolumeMounts := reconciler.createExtraConfigmapsAndSecretsVolumeMounts(configMapsToMount, secretsToMount)
 
 	reconciler.log.V(2).Info("Extra volumes", "volumes", extraVolumes)
 	reconciler.log.V(2).Info("Extra mounts", "mounts", extraVolumeMounts)
 
-	container.VolumeMounts = brokervolumes.MakeVolumeMounts(customResource.Name, customResource.Spec.ExtraVolumes, customResource.Spec.ExtraVolumeMounts, customResource.Spec.ExtraVolumeClaimTemplates)
+	container.VolumeMounts = brokervolumes.MakeVolumeMounts(cr.Name, cr.Spec.ExtraVolumes, cr.Spec.ExtraVolumeMounts, cr.Spec.ExtraVolumeClaimTemplates)
 	if len(extraVolumeMounts) > 0 {
 		container.VolumeMounts = append(container.VolumeMounts, extraVolumeMounts...)
 	}
 
-	container.StartupProbe = reconciler.configureStartupProbe(container, customResource.Spec.StartupProbe)
-	container.ReadinessProbe = reconciler.configureReadinessProbe(container, customResource.Spec.ReadinessProbe)
+	container.StartupProbe = cr.Spec.StartupProbe
+	container.ReadinessProbe = cr.Spec.ReadinessProbe
 
-	if len(customResource.Spec.NodeSelector) > 0 {
-		reconciler.log.V(1).Info("Adding Node Selectors", "len", len(customResource.Spec.NodeSelector))
-		podSpec.NodeSelector = customResource.Spec.NodeSelector
+	if len(cr.Spec.NodeSelector) > 0 {
+		reconciler.log.V(1).Info("Adding Node Selectors", "len", len(cr.Spec.NodeSelector))
+		podSpec.NodeSelector = cr.Spec.NodeSelector
 	}
 
-	reconciler.configureAffinity(podSpec, &customResource.Spec.Affinity)
+	reconciler.configureAffinity(podSpec, &cr.Spec.Affinity)
 
-	if len(customResource.Spec.Tolerations) > 0 {
-		reconciler.log.V(1).Info("Adding Tolerations", "len", len(customResource.Spec.Tolerations))
-		podSpec.Tolerations = customResource.Spec.Tolerations
+	if len(cr.Spec.Tolerations) > 0 {
+		reconciler.log.V(1).Info("Adding Tolerations", "len", len(cr.Spec.Tolerations))
+		podSpec.Tolerations = cr.Spec.Tolerations
 	}
 
-	sidecarSecretName := customResource.Name + sidecarSecretSuffix
+	sidecarSecretName := cr.Name + sidecarSecretSuffix
 	sidecarSecretPath := path.Join(common.SecretPathBase, sidecarSecretName)
 
 	sidecarVolume := volumes.MakeVolumeForSecret(sidecarSecretName)
@@ -926,11 +897,10 @@ func (reconciler *BrokerReconcilerImpl) PodTemplateSpecForCR(customResource *v1b
 	container.VolumeMounts = append(container.VolumeMounts, sidecarVolumeMount)
 	extraVolumes = append(extraVolumes, sidecarVolume)
 
-	newContainersArray := []corev1.Container{}
-	podSpec.Containers = append(newContainersArray, *container)
-	brokerVolumes := brokervolumes.MakeVolumes(customResource.Name, customResource.Spec.PersistenceEnabled, customResource.Spec.ExtraVolumes, customResource.Spec.ExtraVolumeClaimTemplates)
-	if !customResource.Spec.PersistenceEnabled {
-		brokerVolumes = append([]corev1.Volume{volumes.MakeEmptyDirVolumeFor(customResource.Name)}, brokerVolumes...)
+	podSpec.Containers = []corev1.Container{*container}
+	brokerVolumes := brokervolumes.MakeVolumes(cr.Name, cr.Spec.PersistenceEnabled, cr.Spec.ExtraVolumes, cr.Spec.ExtraVolumeClaimTemplates)
+	if !cr.Spec.PersistenceEnabled {
+		brokerVolumes = append([]corev1.Volume{volumes.MakeEmptyDirVolumeFor(cr.Name)}, brokerVolumes...)
 	}
 	if len(extraVolumes) > 0 {
 		brokerVolumes = append(brokerVolumes, extraVolumes...)
@@ -938,21 +908,20 @@ func (reconciler *BrokerReconcilerImpl) PodTemplateSpecForCR(customResource *v1b
 	if len(brokerVolumes) > 0 {
 		podSpec.Volumes = brokerVolumes
 	}
-	podSpec.TerminationGracePeriodSeconds = &terminationGracePeriodSeconds
+	gracePeriod := int64(60)
+	podSpec.TerminationGracePeriodSeconds = &gracePeriod
 
-	// JAAS Config
-	if jaasConfigPath, found := brokerproperties.GetJaasConfigExtraMountPath(customResource.Spec.ExtraMounts); found {
+	if jaasConfigPath, found := brokerproperties.GetJaasConfigExtraMountPath(cr.Spec.ExtraMounts); found {
 		additionalSystemProps = append(additionalSystemProps, fmt.Sprintf("-Djava.security.auth.login.config=%v", jaasConfigPath))
 	}
 
 	additionalSystemProps = append(additionalSystemProps, log4j2ConfigurationFileFlag+path.Join(sidecarSecretPath, LoggingConfigKey))
 
-	// add TopologySpreadConstraints config
-	podSpec.TopologySpreadConstraints = customResource.Spec.TopologySpreadConstraints
+	podSpec.TopologySpreadConstraints = cr.Spec.TopologySpreadConstraints
 
-	compactVersionToUse, verr := brokerversion.DetermineCompactVersionToUse(customResource)
+	compactVersionToUse, verr := brokerversion.DetermineCompactVersionToUse(cr)
 	if verr != nil {
-		reconciler.log.Error(verr, "failed to get compact version", "Spec.Version", customResource.Spec.Version)
+		reconciler.log.Error(verr, "failed to get compact version", "Spec.Version", cr.Spec.Version)
 		return nil, verr
 	}
 	yacfgProfileVersion = version.YacfgProfileVersionFromFullVersion[version.FullVersionFromCompactVersion[compactVersionToUse]]
@@ -964,8 +933,8 @@ func (reconciler *BrokerReconcilerImpl) PodTemplateSpecForCR(customResource *v1b
 	brokerPropsValue := reconciler.brokerPropertiesConfigSystemPropValue(mountPoint, brokerPropertiesResourceName)
 	additionalSystemProps = append(additionalSystemProps, brokerPropsValue)
 
-	reconciler.configPodSecurity(podSpec, &customResource.Spec.PodSecurity)
-	reconciler.configurePodSecurityContext(podSpec, customResource.Spec.PodSecurityContext)
+	reconciler.configPodSecurity(podSpec, &cr.Spec.PodSecurity)
+	reconciler.configurePodSecurityContext(podSpec, cr.Spec.PodSecurityContext)
 
 	pts.Spec = *podSpec
 
@@ -974,19 +943,10 @@ func (reconciler *BrokerReconcilerImpl) PodTemplateSpecForCR(customResource *v1b
 		fmt.Sprintf("exec java %s $JAVA_ARGS_APPEND org.apache.activemq.artemis.core.server.embedded.Main", strings.Join(additionalSystemProps, " ")),
 	}
 
-	// Reuse the existing sidecar container from the deployed state (if present)
-	// to preserve server-side applied defaults, same pattern as MakeContainer.
 	sidecarContainer := existingInitContainer(pts.Spec.InitContainers, sidecarContainerName)
 
-	// The sidecar reuses the broker image to avoid an additional image pull.
-	// Since the main container already pulls this image, all layers are cached
-	// on the node — the sidecar rootfs is a zero-cost overlay mount. The
-	// command override runs only the status script, not the broker. Both
-	// containers share the same pod (network, SA token, volumes), so using
-	// the broker image does not widen the attack surface.
-
 	sidecarRestartPolicy := corev1.ContainerRestartPolicyAlways
-	sidecarContainer.Image = brokerversion.ResolveImage(customResource, common.BrokerImageKey, reconciler.log)
+	sidecarContainer.Image = brokerversion.ResolveImage(cr, common.BrokerImageKey, reconciler.log)
 	sidecarContainer.Command = []string{"/bin/bash", path.Join(sidecarSecretPath, brokerStatusScriptKey)}
 	sidecarContainer.RestartPolicy = &sidecarRestartPolicy
 	sidecarContainer.Env = []corev1.EnvVar{
@@ -999,7 +959,7 @@ func (reconciler *BrokerReconcilerImpl) PodTemplateSpecForCR(customResource *v1b
 		{Name: "RELOAD_LOG_PATH", Value: path.Join(brokervolumes.DataMountPath, "log", "event_stream.log")},
 	}
 	sidecarContainer.VolumeMounts = []corev1.VolumeMount{
-		{Name: customResource.Name, MountPath: brokervolumes.DataMountPath, ReadOnly: true},
+		{Name: cr.Name, MountPath: brokervolumes.DataMountPath, ReadOnly: true},
 		sidecarVolumeMount,
 	}
 	sidecarContainer.Resources = corev1.ResourceRequirements{
@@ -1008,7 +968,7 @@ func (reconciler *BrokerReconcilerImpl) PodTemplateSpecForCR(customResource *v1b
 			corev1.ResourceCPU:    resource.MustParse("10m"),
 		},
 	}
-	reconciler.configureContainerSecurityContext(sidecarContainer, customResource.Spec.ContainerSecurityContext)
+	reconciler.configureContainerSecurityContext(sidecarContainer, cr.Spec.ContainerSecurityContext)
 	pts.Spec.InitContainers = []corev1.Container{*sidecarContainer}
 
 	reconciler.log.V(2).Info("Final Init spec", "Detail", pts.Spec.InitContainers)
@@ -1032,91 +992,6 @@ func (reconciler *BrokerReconcilerImpl) brokerPropertiesConfigSystemPropValue(mo
 	return result
 }
 
-// when the CR has a full Spec, the intent is that the Spec is fully formed, such that there are not server side defaults in the mix.
-// For probes, we historically allow a partial spec, so we need to be careful to not overide server side applied defaults with empty values
-
-func (reconciler *BrokerReconcilerImpl) configureStartupProbe(container *corev1.Container, probeFromCr *corev1.Probe) *corev1.Probe {
-
-	var startupProbe = container.StartupProbe
-	reconciler.log.V(1).Info("Configuring Startup Probe", "existing", startupProbe)
-
-	if probeFromCr != nil {
-		if startupProbe == nil {
-			startupProbe = &corev1.Probe{}
-		}
-
-		conditionallyApplyValuesToPreserveDefaults(startupProbe, probeFromCr)
-		startupProbe.ProbeHandler = probeFromCr.ProbeHandler
-	} else {
-		startupProbe = nil
-	}
-
-	return startupProbe
-}
-
-func (reconciler *BrokerReconcilerImpl) configureLivenessProbe(container *corev1.Container, probeFromCr *corev1.Probe) *corev1.Probe {
-	var livenessProbe = container.LivenessProbe
-	reconciler.log.V(1).Info("Configuring Liveness Probe", "existing", livenessProbe)
-
-	if livenessProbe == nil {
-		livenessProbe = &corev1.Probe{}
-	}
-
-	if probeFromCr != nil {
-		conditionallyApplyValuesToPreserveDefaults(livenessProbe, probeFromCr)
-
-		// not complete in this case!
-		if probeFromCr.GRPC == nil && probeFromCr.Exec == nil && probeFromCr.HTTPGet == nil && probeFromCr.TCPSocket == nil {
-			reconciler.log.V(1).Info("Adding default TCP check")
-			livenessProbe.ProbeHandler = corev1.ProbeHandler{
-				TCPSocket: &corev1.TCPSocketAction{
-					Port: intstr.FromInt(TCPLivenessPort),
-				},
-			}
-		} else {
-			reconciler.log.V(1).Info("Using user provided Liveness Probe Handler" + probeFromCr.ProbeHandler.String())
-			livenessProbe.ProbeHandler = probeFromCr.ProbeHandler
-		}
-	}
-
-	return livenessProbe
-}
-
-func (reconciler *BrokerReconcilerImpl) configureReadinessProbe(container *corev1.Container, probeFromCr *corev1.Probe) *corev1.Probe {
-
-	var readinessProbe = container.ReadinessProbe
-	reconciler.log.V(1).Info("Configuring Readyness Probe", "existing", readinessProbe)
-
-	if readinessProbe == nil {
-		readinessProbe = &corev1.Probe{}
-	}
-
-	if probeFromCr != nil {
-		conditionallyApplyValuesToPreserveDefaults(readinessProbe, probeFromCr)
-		if probeFromCr.GRPC == nil && probeFromCr.Exec == nil && probeFromCr.HTTPGet == nil && probeFromCr.TCPSocket == nil {
-			reconciler.log.V(2).Info("Adding default handler to user provided readiness Probe")
-
-			// respect existing command where already deployed
-			if readinessProbe.Exec != nil && reflect.DeepEqual(readinessProbe.Exec.Command, command) {
-				// leave it be so we don't force a reconcile
-			} else {
-				// upgrade to betterCommand!
-				readinessProbe.ProbeHandler = corev1.ProbeHandler{
-					Exec: &corev1.ExecAction{
-						Command: betterCommand,
-					},
-				}
-			}
-		} else {
-			readinessProbe.ProbeHandler = probeFromCr.ProbeHandler
-		}
-	} else {
-		readinessProbe = nil
-	}
-
-	return readinessProbe
-}
-
 func getPropertiesResourceNsNameForBroker(artemis *v1beta2.Broker) types.NamespacedName {
 	return types.NamespacedName{
 		Namespace: artemis.Namespace,
@@ -1124,32 +999,30 @@ func getPropertiesResourceNsNameForBroker(artemis *v1beta2.Broker) types.Namespa
 	}
 }
 
-func (reconciler *BrokerReconcilerImpl) addResourceForBrokerProperties(customResource *v1beta2.Broker, namer common.Namers) (string, bool, map[string][]byte, error) {
+func (reconciler *BrokerReconcilerImpl) addResourceForBrokerProperties() (string, bool, map[string][]byte) {
 
-	// fetch and do idempotent transform based on CR
-
-	// deal with upgrade to mutable secret, only upgrade to mutable on not found
-	alder32Bytes := brokerproperties.Alder32Of(customResource.Spec.BrokerProperties)
+	cr := reconciler.customResource
+	alder32Bytes := brokerproperties.Alder32Of(cr.Spec.BrokerProperties)
 	shaOfMap := hex.EncodeToString(alder32Bytes)
 	resourceName := types.NamespacedName{
-		Namespace: customResource.Namespace,
-		Name:      customResource.Name + "-props-" + shaOfMap,
+		Namespace: cr.Namespace,
+		Name:      cr.Name + "-props-" + shaOfMap,
 	}
 
 	if existing := cloneOfDeployedAs[corev1.ConfigMap](reconciler, resourceName.Name); existing != nil {
 		reconciler.log.V(1).Info("Requesting configMap for broker properties", "name", resourceName.Name)
 		reconciler.trackDesired(existing)
-		return resourceName.Name, false, existing.BinaryData, nil
+		return resourceName.Name, false, existing.BinaryData
 	}
 
-	resourceName = getPropertiesResourceNsNameForBroker(customResource)
+	resourceName = getPropertiesResourceNsNameForBroker(cr)
 	desired := cloneOfDeployedAs[corev1.Secret](reconciler, resourceName.Name)
 
-	data := brokerproperties.BrokerPropertiesData(reconciler.customResource.Spec.BrokerProperties)
+	data := brokerproperties.BrokerPropertiesData(cr.Spec.BrokerProperties)
 
 	if desired == nil {
 		reconciler.log.V(2).Info("Desired brokerprop secret nil, create new one", "name", resourceName.Name)
-		secret := secrets.MakeSecret(resourceName, data, namer.LabelBuilder.Labels())
+		secret := secrets.MakeSecret(resourceName, data, reconciler.namer.LabelBuilder.Labels())
 		desired = &secret
 	} else {
 		desired.Data = data
@@ -1157,7 +1030,7 @@ func (reconciler *BrokerReconcilerImpl) addResourceForBrokerProperties(customRes
 
 	reconciler.trackDesired(desired)
 
-	return resourceName.Name, true, data, nil
+	return resourceName.Name, true, data
 }
 
 func (reconciler *BrokerReconcilerImpl) configureAffinity(podSpec *corev1.PodSpec, affinity *v1beta2.AffinityConfig) {
@@ -1284,48 +1157,22 @@ func (reconciler *BrokerReconcilerImpl) createExtraConfigmapsAndSecretsVolumeMou
 	return extraVolumes, extraVolumeMounts
 }
 
-func (reconciler *BrokerReconcilerImpl) StatefulSetForCR(customResource *v1beta2.Broker, namer common.Namers, currentStateFullSet *appsv1.StatefulSet, client rtclient.Client) (*appsv1.StatefulSet, error) {
+func (reconciler *BrokerReconcilerImpl) PersistentVolumeClaimArrayForCR(spec appsv1.StatefulSetSpec) ([]corev1.PersistentVolumeClaim, error) {
 
-	//	reqLogger := reconciler.log.WithName(customResource.Name)
-
-	namespacedName := types.NamespacedName{
-		Name:      customResource.Name,
-		Namespace: customResource.Namespace,
-	}
-	replicas := common.DefaultDeploymentSize
-	currentStateFullSet = ss.MakeStatefulSet(currentStateFullSet, namer.SsNameBuilder.Name(), namer.SvcHeadlessNameBuilder.Name(), namespacedName, nil, namer.LabelBuilder.Labels(), &replicas)
-
-	podTemplateSpec, err := reconciler.PodTemplateSpecForCR(customResource, namer, currentStateFullSet, client)
-	if err != nil {
-		//reqLogger.Error(err, "error creating pod template")
-		return nil, fmt.Errorf("error creating pod template, %w", err)
-	}
-	currentStateFullSet.Spec.Template = *podTemplateSpec
-
-	pvcTemplates, err := reconciler.PersistentVolumeClaimArrayForCR(customResource, namer, currentStateFullSet.Spec)
-	if err != nil {
-		return nil, fmt.Errorf("error creating volume claim templates, %w", err)
-	}
-	currentStateFullSet.Spec.VolumeClaimTemplates = pvcTemplates
-
-	return currentStateFullSet, nil
-}
-
-func (reconciler *BrokerReconcilerImpl) PersistentVolumeClaimArrayForCR(customResource *v1beta2.Broker, namer common.Namers, spec appsv1.StatefulSetSpec) ([]corev1.PersistentVolumeClaim, error) {
-
+	cr := reconciler.customResource
 	var existing, current *corev1.PersistentVolumeClaim
 	pvcArray := make([]corev1.PersistentVolumeClaim, 0)
 
-	if customResource.Spec.PersistenceEnabled {
+	if cr.Spec.PersistenceEnabled {
 		capacity := "2Gi"
-		if customResource.Spec.Storage.Size != "" {
-			capacity = customResource.Spec.Storage.Size
+		if cr.Spec.Storage.Size != "" {
+			capacity = cr.Spec.Storage.Size
 		}
 
 		tempateClaim := &v1beta2.VolumeClaimTemplate{
 			ObjectMeta: v1beta2.ObjectMeta{
-				Name:   customResource.Name,
-				Labels: namer.LabelBuilder.Labels(),
+				Name:   cr.Name,
+				Labels: reconciler.namer.LabelBuilder.Labels(),
 			},
 			Spec: corev1.PersistentVolumeClaimSpec{
 				AccessModes: []corev1.PersistentVolumeAccessMode{"ReadWriteOnce"},
@@ -1336,18 +1183,18 @@ func (reconciler *BrokerReconcilerImpl) PersistentVolumeClaimArrayForCR(customRe
 				},
 			},
 		}
-		if customResource.Spec.Storage.StorageClassName != "" {
-			tempateClaim.Spec.StorageClassName = &customResource.Spec.Storage.StorageClassName
+		if cr.Spec.Storage.StorageClassName != "" {
+			tempateClaim.Spec.StorageClassName = &cr.Spec.Storage.StorageClassName
 		}
 
 		existing = findExistingByName(spec.VolumeClaimTemplates, tempateClaim)
-		current = persistentvolumeclaims.PersistentVolumeClaim(customResource.Namespace, existing, tempateClaim)
+		current = persistentvolumeclaims.PersistentVolumeClaim(cr.Namespace, existing, tempateClaim)
 		pvcArray = append(pvcArray, *current)
 	}
 
-	for _, epvc := range customResource.Spec.ExtraVolumeClaimTemplates {
+	for _, epvc := range cr.Spec.ExtraVolumeClaimTemplates {
 		existing = findExistingByName(spec.VolumeClaimTemplates, &epvc)
-		current = persistentvolumeclaims.PersistentVolumeClaim(customResource.Namespace, existing, &epvc)
+		current = persistentvolumeclaims.PersistentVolumeClaim(cr.Namespace, existing, &epvc)
 		pvcArray = append(pvcArray, *current)
 	}
 
@@ -1368,10 +1215,11 @@ func MakeEnvVarArrayForCRForBroker(customResource *v1beta2.Broker, namer common.
 	return append([]corev1.EnvVar{}, customResource.Spec.Env...)
 }
 
-func (reconciler *BrokerReconcilerImpl) ProcessBrokerStatus(cr *v1beta2.Broker, client rtclient.Client, scheme *runtime.Scheme) (retry bool) {
+func (reconciler *BrokerReconcilerImpl) ProcessBrokerStatus() (retry bool) {
+	cr := reconciler.customResource
 	var condition metav1.Condition
 
-	err := reconciler.AssertBrokersAvailableForBroker(cr)
+	err := reconciler.AssertBrokersAvailableForBroker()
 	if err != nil {
 		condition = trapErrorAsCondition(err, v1beta2.ConfigAppliedConditionType)
 		meta.SetStatusCondition(&cr.Status.Conditions, condition)
@@ -1379,7 +1227,7 @@ func (reconciler *BrokerReconcilerImpl) ProcessBrokerStatus(cr *v1beta2.Broker, 
 		return retry
 	}
 
-	err = reconciler.AssertBrokerImageVersion(cr, client)
+	err = reconciler.AssertBrokerImageVersion()
 	if err == nil {
 		condition = metav1.Condition{
 			Type:   v1beta2.BrokerVersionAlignedConditionType,
@@ -1392,7 +1240,7 @@ func (reconciler *BrokerReconcilerImpl) ProcessBrokerStatus(cr *v1beta2.Broker, 
 	}
 	meta.SetStatusCondition(&cr.Status.Conditions, condition)
 
-	err = reconciler.AssertBrokerPropertiesStatus(cr, client, scheme)
+	err = reconciler.AssertBrokerPropertiesStatus()
 	if err == nil {
 		condition = metav1.Condition{
 			Type:   v1beta2.ConfigAppliedConditionType,
@@ -1406,7 +1254,7 @@ func (reconciler *BrokerReconcilerImpl) ProcessBrokerStatus(cr *v1beta2.Broker, 
 	meta.SetStatusCondition(&cr.Status.Conditions, condition)
 
 	if _, _, found := brokerproperties.GetConfigExtraMount(cr.Spec.ExtraMounts, jaasConfigSuffix); found {
-		err = reconciler.AssertJaasPropertiesStatus(cr, client, scheme)
+		err = reconciler.AssertJaasPropertiesStatus()
 		if err == nil {
 			condition = metav1.Condition{
 				Type:   v1beta2.JaasConfigAppliedConditionType,
@@ -1424,9 +1272,8 @@ func (reconciler *BrokerReconcilerImpl) ProcessBrokerStatus(cr *v1beta2.Broker, 
 	return retry
 }
 
-func (reconciler *BrokerReconcilerImpl) AssertBrokersAvailableForBroker(cr *v1beta2.Broker) ArtemisError {
-
-	// pre-condition, we must be deployed, avoid broker status roundtrip till ready
+func (reconciler *BrokerReconcilerImpl) AssertBrokersAvailableForBroker() ArtemisError {
+	cr := reconciler.customResource
 	DeployedCondition := meta.FindStatusCondition(cr.Status.Conditions, v1beta2.DeployedConditionType)
 	if DeployedCondition == nil || DeployedCondition.Status == metav1.ConditionFalse {
 		reconciler.log.V(2).Info("There are no available brokers from DeployedCondition", "condition", DeployedCondition)
@@ -1435,16 +1282,16 @@ func (reconciler *BrokerReconcilerImpl) AssertBrokersAvailableForBroker(cr *v1be
 	return nil
 }
 
-func (reconciler *BrokerReconcilerImpl) AssertBrokerPropertiesStatus(cr *v1beta2.Broker, client rtclient.Client, scheme *runtime.Scheme) ArtemisError {
-	reqLogger := reconciler.log
+func (reconciler *BrokerReconcilerImpl) AssertBrokerPropertiesStatus() ArtemisError {
+	cr := reconciler.customResource
 
-	secretProjection, err := reconciler.getSecretProjection(getPropertiesResourceNsNameForBroker(cr), client)
+	secretProjection, err := reconciler.getSecretProjection(getPropertiesResourceNsNameForBroker(cr))
 	if err != nil {
-		reqLogger.V(2).Info("Error retrieving config resources.")
+		reconciler.log.V(2).Info("Error retrieving config resources.")
 		return NewArtemisStatusError(err, false)
 	}
 
-	errorStatus := reconciler.checkProjectionStatus(cr, client, secretProjection, func(BrokerStatus *brokerStatus, FileName string) (propertiesStatus, bool) {
+	errorStatus := reconciler.checkProjectionStatus(secretProjection, func(BrokerStatus *brokerStatus, FileName string) (propertiesStatus, bool) {
 		current, present := BrokerStatus.BrokerConfigStatus.PropertiesStatus[FileName]
 		return current, present
 	})
@@ -1452,19 +1299,18 @@ func (reconciler *BrokerReconcilerImpl) AssertBrokerPropertiesStatus(cr *v1beta2
 	if errorStatus == nil {
 		for _, extraSecretName := range cr.Spec.ExtraMounts.Secrets {
 			if strings.HasSuffix(extraSecretName, common.BrokerPropsSuffix) {
-				secretProjection, err = reconciler.getSecretProjection(types.NamespacedName{Name: extraSecretName, Namespace: cr.Namespace}, client)
+				secretProjection, err = reconciler.getSecretProjection(types.NamespacedName{Name: extraSecretName, Namespace: cr.Namespace})
 				if err != nil {
-					reqLogger.V(2).Info("Error retrieving -bp extra mount resource.")
+					reconciler.log.V(2).Info("Error retrieving -bp extra mount resource.")
 					return NewArtemisStatusError(err, false)
 				}
-				errorStatus = reconciler.checkProjectionStatus(cr, client, secretProjection, func(BrokerStatus *brokerStatus, FileName string) (propertiesStatus, bool) {
+				errorStatus = reconciler.checkProjectionStatus(secretProjection, func(BrokerStatus *brokerStatus, FileName string) (propertiesStatus, bool) {
 					current, present := BrokerStatus.BrokerConfigStatus.PropertiesStatus[FileName]
 					return current, present
 				})
 				if errorStatus == nil {
 					updateExtraConfigStatusForBroker(cr, secretProjection)
 				} else {
-					// report the first error
 					break
 				}
 			}
@@ -1474,16 +1320,16 @@ func (reconciler *BrokerReconcilerImpl) AssertBrokerPropertiesStatus(cr *v1beta2
 	return errorStatus
 }
 
-func (reconciler *BrokerReconcilerImpl) AssertJaasPropertiesStatus(cr *v1beta2.Broker, client rtclient.Client, scheme *runtime.Scheme) ArtemisError {
-	reqLogger := reconciler.log
+func (reconciler *BrokerReconcilerImpl) AssertJaasPropertiesStatus() ArtemisError {
+	cr := reconciler.customResource
 
-	Projection, err := reconciler.getConfigMappedJaasProperties(cr, client)
+	Projection, err := reconciler.getConfigMappedJaasProperties()
 	if err != nil {
-		reqLogger.V(2).Info("Error retrieving config resources.")
+		reconciler.log.V(2).Info("Error retrieving config resources.")
 		return NewArtemisStatusError(err, false)
 	}
 
-	statusError := reconciler.checkProjectionStatus(cr, client, Projection, func(BrokerStatus *brokerStatus, FileName string) (propertiesStatus, bool) {
+	statusError := reconciler.checkProjectionStatus(Projection, func(BrokerStatus *brokerStatus, FileName string) (propertiesStatus, bool) {
 		current, present := BrokerStatus.ServerStatus.Jaas.PropertiesStatus[FileName]
 		return current, present
 	})
@@ -1495,18 +1341,17 @@ func (reconciler *BrokerReconcilerImpl) AssertJaasPropertiesStatus(cr *v1beta2.B
 	return statusError
 }
 
-func (reconciler *BrokerReconcilerImpl) AssertBrokerImageVersion(cr *v1beta2.Broker, client rtclient.Client) ArtemisError {
-	reqLogger := reconciler.log
+func (reconciler *BrokerReconcilerImpl) AssertBrokerImageVersion() ArtemisError {
+	cr := reconciler.customResource
 
-	// The ResolveBrokerVersionFromCR should never fail because validation succeeded
 	resolvedFullVersion, _ := brokerversion.ResolveBrokerVersionFromCR(cr)
 
-	statusError := reconciler.CheckStatus(cr, client, func(brokerStatus *brokerStatus, jk *jolokia_client.JkInfo) ArtemisError {
+	statusError := reconciler.CheckStatus(func(brokerStatus *brokerStatus, jk *jolokia_client.JkInfo) ArtemisError {
 
 		if brokerStatus.ServerStatus.Version != resolvedFullVersion {
 			err := errors.Errorf("broker version non aligned on pod %s-%s, the detected version [%s] doesn't match the spec.version [%s] resolved as [%s]",
 				namer.CrToSS(cr.Name), jk.Ordinal, brokerStatus.ServerStatus.Version, cr.Spec.Version, resolvedFullVersion)
-			reqLogger.V(1).Info(err.Error(), "status", brokerStatus, "tracked", cr.Spec.Version)
+			reconciler.log.V(1).Info(err.Error(), "status", brokerStatus, "tracked", cr.Spec.Version)
 			return NewVersionMismatchError(err)
 		}
 
@@ -1516,9 +1361,9 @@ func (reconciler *BrokerReconcilerImpl) AssertBrokerImageVersion(cr *v1beta2.Bro
 	return statusError
 }
 
-func (reconciler *BrokerReconcilerImpl) CheckStatus(cr *v1beta2.Broker, client rtclient.Client, checkBrokerStatus func(BrokerStatus *brokerStatus, jk *jolokia_client.JkInfo) ArtemisError) ArtemisError {
+func (reconciler *BrokerReconcilerImpl) CheckStatus(checkBrokerStatus func(BrokerStatus *brokerStatus, jk *jolokia_client.JkInfo) ArtemisError) ArtemisError {
 
-	reconciler.resolveJolokiaEndpoints(cr, client)
+	reconciler.resolveJolokiaEndpoints()
 
 	if len(reconciler.jolokiaEndpoints) == 0 {
 		reconciler.log.V(1).Info("No Jolokia Clients available")
@@ -1579,18 +1424,19 @@ func (reconciler *BrokerReconcilerImpl) GetAndCacheBrokerStatus(jk *jolokia_clie
 
 }
 
-func (reconciler *BrokerReconcilerImpl) resolveJolokiaEndpoints(cr *v1beta2.Broker, client rtclient.Client) {
+func (reconciler *BrokerReconcilerImpl) resolveJolokiaEndpoints() {
 	if reconciler.jolokiaEndpoints == nil {
-		reconciler.jolokiaEndpoints = jolokia_client.GetMinimalJolokiaAgentsForBroker(cr, client, reconciler.log)
+		reconciler.jolokiaEndpoints = jolokia_client.GetMinimalJolokiaAgentsForBroker(reconciler.customResource, reconciler.client, reconciler.log)
 	}
 }
 
-func (reconciler *BrokerReconcilerImpl) checkProjectionStatus(cr *v1beta2.Broker, client rtclient.Client, secretProjection *projection, extractStatus func(BrokerStatus *brokerStatus, FileName string) (propertiesStatus, bool)) ArtemisError {
+func (reconciler *BrokerReconcilerImpl) checkProjectionStatus(secretProjection *projection, extractStatus func(BrokerStatus *brokerStatus, FileName string) (propertiesStatus, bool)) ArtemisError {
+	cr := reconciler.customResource
 	reqLogger := reconciler.log
 
 	reqLogger.V(2).Info("In sync check", "projection", secretProjection)
 
-	checkErr := reconciler.CheckStatus(cr, client, func(brokerStatus *brokerStatus, jk *jolokia_client.JkInfo) ArtemisError {
+	checkErr := reconciler.CheckStatus(func(brokerStatus *brokerStatus, jk *jolokia_client.JkInfo) ArtemisError {
 
 		var current propertiesStatus
 		var present bool
@@ -1691,15 +1537,14 @@ func updateExtraConfigStatusForBroker(cr *v1beta2.Broker, Projection *projection
 		v1beta2.BrokerExternalConfigStatus{Name: Projection.Name, DataChecksum: Projection.Version})
 }
 
-func (reconciler *BrokerReconcilerImpl) getSecretProjection(secretName types.NamespacedName, client rtclient.Client) (*projection, error) {
+func (reconciler *BrokerReconcilerImpl) getSecretProjection(secretName types.NamespacedName) (*projection, error) {
 	resource := &corev1.Secret{}
 
-	// check our latest desired content
 	desired := reconciler.getFromDesired(reflect.TypeFor[*corev1.Secret](), secretName.Name)
 	if desired != nil {
 		resource = desired.(*corev1.Secret)
 	} else {
-		err := client.Get(context.TODO(), secretName, resource)
+		err := reconciler.client.Get(context.TODO(), secretName, resource)
 		if err != nil {
 			return nil, errors.Wrap(err, "unable to retrieve secret projection")
 		}
@@ -1709,34 +1554,36 @@ func (reconciler *BrokerReconcilerImpl) getSecretProjection(secretName types.Nam
 	return p, nil
 }
 
-func (reconciler *BrokerReconcilerImpl) getConfigMappedJaasProperties(cr *v1beta2.Broker, client rtclient.Client) (*projection, error) {
+func (reconciler *BrokerReconcilerImpl) getConfigMappedJaasProperties() (*projection, error) {
+	cr := reconciler.customResource
 	if _, name, found := brokerproperties.GetConfigExtraMount(cr.Spec.ExtraMounts, jaasConfigSuffix); found {
-		return reconciler.getSecretProjection(types.NamespacedName{Namespace: cr.Namespace, Name: name}, client)
+		return reconciler.getSecretProjection(types.NamespacedName{Namespace: cr.Namespace, Name: name})
 	}
 	return nil, nil
 }
 
-func (reconciler *BrokerReconcilerImpl) validate(customResource *v1beta2.Broker, client rtclient.Client) (bool, retry bool) {
+func (reconciler *BrokerReconcilerImpl) validate() (bool, retry bool) {
+	cr := reconciler.customResource
 	validationCondition := metav1.Condition{
 		Type:   v1beta2.ValidConditionType,
 		Status: metav1.ConditionTrue,
 		Reason: v1beta2.ValidConditionSuccessReason,
 	}
 
-	condition, retry := validateExtraMountsForBroker(customResource, client)
+	condition, retry := validateExtraMountsForBroker(cr, reconciler.client)
 	if condition != nil {
 		validationCondition = *condition
 	}
 
-	if validationCondition.Status != metav1.ConditionFalse && customResource.Spec.PodDisruptionBudget != nil {
-		condition := validatePodDisruptionForBroker(customResource)
+	if validationCondition.Status != metav1.ConditionFalse && cr.Spec.PodDisruptionBudget != nil {
+		condition := validatePodDisruptionForBroker(cr)
 		if condition != nil {
 			validationCondition = *condition
 		}
 	}
 
 	if validationCondition.Status != metav1.ConditionFalse {
-		condition, retry = validateNoDupKeysInBrokerPropertiesForBroker(customResource)
+		condition, retry = validateNoDupKeysInBrokerPropertiesForBroker(cr)
 		if condition != nil {
 			validationCondition = *condition
 		}
@@ -1750,27 +1597,27 @@ func (reconciler *BrokerReconcilerImpl) validate(customResource *v1beta2.Broker,
 	}
 
 	if validationCondition.Status != metav1.ConditionFalse {
-		condition := brokerversion.ValidateBrokerImageVersion(customResource)
+		condition := brokerversion.ValidateBrokerImageVersion(cr)
 		if condition != nil {
 			validationCondition = *condition
 		}
 	}
 
 	if validationCondition.Status != metav1.ConditionFalse {
-		condition := validateReservedLabelsForBroker(customResource)
+		condition := validateReservedLabelsForBroker(cr)
 		if condition != nil {
 			validationCondition = *condition
 		}
 	}
 
 	if validationCondition.Status != metav1.ConditionFalse {
-		condition, retry = validateEnvVarsForBroker(customResource)
+		condition, retry = validateEnvVarsForBroker(cr)
 		if condition != nil {
 			validationCondition = *condition
 		}
 	}
 
-	brokerstatus.SetStatusConditionWithGeneration(customResource, validationCondition)
+	brokerstatus.SetStatusConditionWithGeneration(cr, validationCondition)
 
 	return validationCondition.Status != metav1.ConditionFalse, retry
 }
@@ -1976,7 +1823,7 @@ func GetDefaultLabelsForBroker(cr *v1beta2.Broker) map[string]string {
 	return selectors.BrokerLabels(cr.Name)
 }
 
-func (reconciler *BrokerReconcilerImpl) ensureSidecarConfig(client rtclient.Client) error {
+func (reconciler *BrokerReconcilerImpl) ensureSidecarConfig() error {
 	cr := reconciler.customResource
 	sidecarName := cr.Name + sidecarSecretSuffix
 
@@ -2032,9 +1879,9 @@ func (reconciler *BrokerReconcilerImpl) ensureSidecarConfig(client rtclient.Clie
 	}
 
 	existing := &rbacv1.Role{}
-	if err := client.Get(ctx, types.NamespacedName{Name: sidecarName, Namespace: cr.Namespace}, existing); err != nil {
+	if err := reconciler.client.Get(ctx, types.NamespacedName{Name: sidecarName, Namespace: cr.Namespace}, existing); err != nil {
 		if k8serrors.IsNotFound(err) {
-			if err := client.Create(ctx, role); err != nil && !k8serrors.IsAlreadyExists(err) {
+			if err := reconciler.client.Create(ctx, role); err != nil && !k8serrors.IsAlreadyExists(err) {
 				return fmt.Errorf("failed to create status-script Role: %w", err)
 			}
 		} else {
@@ -2043,7 +1890,7 @@ func (reconciler *BrokerReconcilerImpl) ensureSidecarConfig(client rtclient.Clie
 	} else if !reflect.DeepEqual(existing.Rules, role.Rules) {
 		patch := rtclient.MergeFrom(existing.DeepCopy())
 		existing.Rules = role.Rules
-		if err := client.Patch(ctx, existing, patch); err != nil {
+		if err := reconciler.client.Patch(ctx, existing, patch); err != nil {
 			return fmt.Errorf("failed to patch status-script Role: %w", err)
 		}
 	}
@@ -2069,9 +1916,9 @@ func (reconciler *BrokerReconcilerImpl) ensureSidecarConfig(client rtclient.Clie
 	}
 
 	existingBinding := &rbacv1.RoleBinding{}
-	if err := client.Get(ctx, types.NamespacedName{Name: sidecarName, Namespace: cr.Namespace}, existingBinding); err != nil {
+	if err := reconciler.client.Get(ctx, types.NamespacedName{Name: sidecarName, Namespace: cr.Namespace}, existingBinding); err != nil {
 		if k8serrors.IsNotFound(err) {
-			if err := client.Create(ctx, binding); err != nil && !k8serrors.IsAlreadyExists(err) {
+			if err := reconciler.client.Create(ctx, binding); err != nil && !k8serrors.IsAlreadyExists(err) {
 				return fmt.Errorf("failed to create status-script RoleBinding: %w", err)
 			}
 		} else {
