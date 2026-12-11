@@ -456,7 +456,11 @@ func (reconciler *BrokerReconcilerImpl) applyBrokerService() {
 			},
 		}
 	}
-	labels := reconciler.labels
+	labels := make(map[string]string)
+	maps.Copy(labels, reconciler.labels)
+	if cr.Spec.Labels != nil {
+		maps.Copy(labels, cr.Spec.Labels)
+	}
 	desired.Labels = labels
 	desired.Spec.Type = corev1.ServiceTypeClusterIP
 	desired.Spec.Selector = labels

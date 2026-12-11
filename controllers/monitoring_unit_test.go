@@ -21,7 +21,6 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/intstr"
 
 	"github.com/go-logr/logr"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -47,26 +46,21 @@ func testLogger() logr.Logger {
 
 var _ = Describe("service monitor unit", func() {
 
-	It("scrapes the metrics port of the service's own Service", Label(unitLabel), func() {
+	It("ServiceMonitor targets broker-level services, not the BrokerService's headless service", Label(unitLabel), func() {
 		reconciler := serviceReconcilerFor()
 
 		Expect(reconciler.processService()).To(Succeed())
 		reconciler.processMonitoring()
 
 		serviceMonitor := trackedServiceMonitor(reconciler.ReconcilerLoop, monitoring.WiringName(testServiceName))
-		service := tracked(reconciler.ReconcilerLoop, &corev1.Service{}, testServiceName).(*corev1.Service)
+		headlessSvc := tracked(reconciler.ReconcilerLoop, &corev1.Service{}, testServiceName).(*corev1.Service)
 
-		// the ServiceMonitor selects the Service by its labels and the port by its name
-		for key, value := range serviceMonitor.Spec.Selector.MatchLabels {
-			Expect(service.Labels[key]).To(Equal(value))
-		}
+		Expect(serviceMonitor.Spec.Selector.MatchLabels).To(HaveKeyWithValue(selectors.LabelBrokerService, testServiceName))
+		Expect(serviceMonitor.Spec.Selector.MatchLabels).To(HaveKeyWithValue(selectors.LabelAppKubernetesName, selectors.BrokerLabelAppKubernetesNameValue))
 		Expect(serviceMonitor.Spec.Endpoints[0].Port).To(Equal(monitoring.PortName))
-		Expect(service.Spec.Ports).To(ContainElement(corev1.ServicePort{
-			Name:       monitoring.PortName,
-			Protocol:   "TCP",
-			Port:       monitoring.Port,
-			TargetPort: intstr.FromInt32(monitoring.Port),
-		}))
+
+		Expect(headlessSvc.Labels).NotTo(HaveKey(selectors.LabelAppKubernetesName),
+			"headless service must not match the ServiceMonitor — monitoring targets broker-level services")
 
 		Expect(*serviceMonitor.Spec.Endpoints[0].Scheme).To(Equal(monitoring.LowerCaseHTTPSForBackwardCompatability))
 		Expect(serviceMonitor.Spec.Endpoints[0].Path).To(Equal(monitoring.Path))
@@ -82,8 +76,10 @@ var _ = Describe("service monitor unit", func() {
 		serviceMonitor := trackedServiceMonitor(reconciler.ReconcilerLoop, monitoring.WiringName(testServiceName))
 		service := tracked(reconciler.ReconcilerLoop, &corev1.Service{}, testServiceName).(*corev1.Service)
 
-		// the Broker of the same name labels its own Services with the same instance
-		Expect(serviceMonitor.Spec.Selector.MatchLabels).To(Equal(map[string]string{selectors.LabelBrokerService: testServiceName}))
+		Expect(serviceMonitor.Spec.Selector.MatchLabels).To(Equal(map[string]string{
+			selectors.LabelBrokerService:     testServiceName,
+			selectors.LabelAppKubernetesName: selectors.BrokerLabelAppKubernetesNameValue,
+		}))
 		Expect(service.Labels).To(HaveKeyWithValue(selectors.LabelAppKubernetesInstance, testServiceName))
 		Expect(service.Labels).To(HaveKeyWithValue(selectors.LabelAppKubernetesComponent, "broker-service"))
 		Expect(service.Labels).To(HaveKeyWithValue(selectors.LabelAppKubernetesManagedBy, common.OperatorName))

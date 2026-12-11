@@ -198,7 +198,7 @@ var _ = Describe("broker-service address drain on removal", Label("verySlow", "b
 		accService := svc.NewServiceDefinitionForCR(
 			types.NamespacedName{Namespace: defaultNamespace, Name: accServiceName},
 			k8sClient, "acc-port", appPort,
-			map[string]string{selectors.LabelAppKubernetesInstance: serviceName}, nil, nil)
+			map[string]string{selectors.LabelBrokerService: serviceName}, nil, nil)
 		Expect(k8sClient.Create(ctx, accService)).Should(Succeed())
 
 		acceptorIngressHost := accServiceName + "-" + defaultNamespace + "." + defaultTestIngressDomain

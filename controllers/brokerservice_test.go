@@ -132,7 +132,7 @@ var _ = Describe("broker-service-poc", Label("bsvc"), func() {
 					Spec: corev1.ServiceSpec{
 						Type: corev1.ServiceTypeNodePort,
 						Selector: map[string]string{
-							selectors.LabelAppKubernetesInstance: crd.Name,
+							selectors.LabelBrokerService: crd.Name,
 						},
 						Ports: []corev1.ServicePort{
 							{
@@ -174,7 +174,7 @@ var _ = Describe("broker-service-poc", Label("bsvc"), func() {
 				g.Expect(condition).NotTo(BeNil())
 
 				for _, externalConfig := range brokerCrd.Status.ExternalConfigs {
-					if externalConfig.Name == AppPropertiesSecretName(brokerCrd.Name) {
+					if externalConfig.Name == AppPropertiesSecretName(crd.Name) {
 						appPropsRv = externalConfig.DataChecksum
 					}
 				}
@@ -268,7 +268,7 @@ var _ = Describe("broker-service-poc", Label("bsvc"), func() {
 				}
 
 				for _, externalConfig := range brokerCrd.Status.ExternalConfigs {
-					if externalConfig.Name == AppPropertiesSecretName(brokerCrd.Name) {
+					if externalConfig.Name == AppPropertiesSecretName(crd.Name) {
 						appPropsRvUpdated = externalConfig.DataChecksum
 					}
 				}
@@ -497,7 +497,7 @@ var _ = Describe("broker-service-poc", Label("bsvc"), func() {
 				}
 
 				for _, externalConfig := range brokerCrd.Status.ExternalConfigs {
-					if externalConfig.Name == AppPropertiesSecretName(brokerCrd.Name) {
+					if externalConfig.Name == AppPropertiesSecretName(crd.Name) {
 						appPropsRvUpdated = externalConfig.DataChecksum
 					}
 				}
@@ -520,7 +520,7 @@ var _ = Describe("broker-service-poc", Label("bsvc"), func() {
 				}
 
 				for _, externalConfig := range brokerCrd.Status.ExternalConfigs {
-					if externalConfig.Name == AppPropertiesSecretName(brokerCrd.Name) {
+					if externalConfig.Name == AppPropertiesSecretName(crd.Name) {
 						appPropsRvUpdated = externalConfig.DataChecksum
 					}
 				}
