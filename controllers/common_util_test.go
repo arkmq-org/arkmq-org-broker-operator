@@ -1183,12 +1183,30 @@ func EnsureSharedPKI() {
 	})
 }
 
-func CleanupAppCerts(appName string, namespace string) {
-	UninstallCert(appName+common.AppCertSecretSuffix, namespace)
+var sharedOperandPKI sync.Map
+
+func EnsureSharedOperandPKI(namespace string) {
+	if os.Getenv("USE_EXISTING_CLUSTER") != "true" {
+		return
+	}
+	EnsureSharedPKI()
+	_, loaded := sharedOperandPKI.LoadOrStore(namespace, true)
+	if loaded {
+		return
+	}
+	InstallCert(common.DefaultOperandCertSecretName, namespace, func(candidate *cmv1.Certificate) {
+		candidate.Spec.SecretName = common.DefaultOperandCertSecretName
+		candidate.Spec.CommonName = "arkmq-org-broker-operand"
+		candidate.Spec.DNSNames = []string{fmt.Sprintf("*.%s.svc.%s", namespace, common.GetClusterDomain())}
+		candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+			Name: caIssuer.Name,
+			Kind: "ClusterIssuer",
+		}
+	})
 }
 
-func CleanupServiceCerts(serviceName string, namespace string) {
-	UninstallCert(serviceName+"-"+common.DefaultOperandCertSecretName, namespace)
+func CleanupAppCerts(appName string, namespace string) {
+	UninstallCert(appName+common.AppCertSecretSuffix, namespace)
 }
 
 func InstallCert(certName string, namespace string, customFunc func(candidate *cmv1.Certificate)) *cmv1.Certificate {

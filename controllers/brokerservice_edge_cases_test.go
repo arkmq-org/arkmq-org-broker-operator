@@ -65,17 +65,7 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 			ctx := context.Background()
 			serviceName := NextSpecResourceName()
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
 
 			By("creating BrokerService")
 			crd := broker.BrokerService{
@@ -197,7 +187,6 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 			for i := 0; i < numApps; i++ {
 				UninstallCert(appCerts[i], defaultNamespace)
 			}
-			UninstallCert(sharedOperandCertName, defaultNamespace)
 		})
 	})
 
@@ -212,17 +201,7 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 			ctx := context.Background()
 			serviceName := NextSpecResourceName()
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
 
 			By("creating BrokerService")
 			crd := broker.BrokerService{
@@ -320,7 +299,6 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 			}, existingClusterTimeout, existingClusterInterval).Should(BeTrue())
 
 			UninstallCert(appCertName, defaultNamespace)
-			UninstallCert(sharedOperandCertName, defaultNamespace)
 		})
 
 		It("should converge AppsProvisioned with two apps with owned addresses", func() {
@@ -332,17 +310,7 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 			ctx := context.Background()
 			serviceName := NextSpecResourceName()
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
 
 			By("creating BrokerService")
 			crd := broker.BrokerService{
@@ -468,7 +436,6 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 
 			UninstallCert(app1CertName, defaultNamespace)
 			UninstallCert(app2CertName, defaultNamespace)
-			UninstallCert(sharedOperandCertName, defaultNamespace)
 		})
 	})
 
@@ -483,17 +450,7 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 			ctx := context.Background()
 			serviceName := NextSpecResourceName()
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
 
 			By("creating BrokerService")
 			crd := broker.BrokerService{
@@ -604,7 +561,6 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
 			UninstallCert(appCertName, defaultNamespace)
-			UninstallCert(sharedOperandCertName, defaultNamespace)
 		})
 	})
 
@@ -619,17 +575,7 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 			ctx := context.Background()
 			serviceName := NextSpecResourceName()
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
 
 			By("creating BrokerService")
 			crd := broker.BrokerService{
@@ -735,7 +681,6 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
 			UninstallCert(appCertName, defaultNamespace)
-			UninstallCert(sharedOperandCertName, defaultNamespace)
 		})
 	})
 
@@ -753,17 +698,7 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 			ctx := context.Background()
 			serviceName := NextSpecResourceName()
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
 
 			By("creating BrokerService")
 			crd := broker.BrokerService{
@@ -835,7 +770,7 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 			appPropsSecretName := AppPropertiesSecretName(serviceName)
 			appPropsKey := types.NamespacedName{Name: appPropsSecretName, Namespace: defaultNamespace}
 			appPropsSecret := &corev1.Secret{}
-			brokerKey := types.NamespacedName{Name: serviceName, Namespace: defaultNamespace}
+			brokerKey := types.NamespacedName{Name: BrokerCRName(serviceName), Namespace: defaultNamespace}
 			brokerCR := &broker.Broker{}
 
 			Eventually(func(g Gomega) {
@@ -939,7 +874,6 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 
 			UninstallCert(app1CertName, defaultNamespace)
 			UninstallCert(app2CertName, defaultNamespace)
-			UninstallCert(sharedOperandCertName, defaultNamespace)
 		})
 	})
 
@@ -954,17 +888,7 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 			ctx := context.Background()
 			serviceName := NextSpecResourceName()
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
 
 			By("creating BrokerService")
 			crd := broker.BrokerService{
@@ -1045,9 +969,8 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 			Expect(k8sClient.Get(ctx, appPropsKey, appPropsSecret)).Should(Succeed())
 			checksumAfterApp1 := brokerproperties.DataChecksum(appPropsSecret.Data)
 
-			brokerCRName := serviceName
 			brokerCR := &broker.Broker{}
-			brokerKey := types.NamespacedName{Name: brokerCRName, Namespace: defaultNamespace}
+			brokerKey := types.NamespacedName{Name: BrokerCRName(serviceName), Namespace: defaultNamespace}
 			Eventually(func(g Gomega) {
 				g.Expect(k8sClient.Get(ctx, brokerKey, brokerCR)).Should(Succeed())
 				for _, ec := range brokerCR.Status.ExternalConfigs {
@@ -1172,7 +1095,6 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 			UninstallCert(app1CertName, defaultNamespace)
 			UninstallCert(app2CertName, defaultNamespace)
 			UninstallCert(app3CertName, defaultNamespace)
-			UninstallCert(sharedOperandCertName, defaultNamespace)
 		})
 
 		It("should converge ExternalConfig checksum when app rebinds after update", func() {
@@ -1184,17 +1106,7 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 			ctx := context.Background()
 			serviceName := NextSpecResourceName()
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
 
 			By("creating BrokerService")
 			crd := broker.BrokerService{
@@ -1272,7 +1184,7 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 			appPropsSecretName := AppPropertiesSecretName(serviceName)
 			appPropsKey := types.NamespacedName{Name: appPropsSecretName, Namespace: defaultNamespace}
 			appPropsSecret := &corev1.Secret{}
-			brokerKey := types.NamespacedName{Name: serviceName, Namespace: defaultNamespace}
+			brokerKey := types.NamespacedName{Name: BrokerCRName(serviceName), Namespace: defaultNamespace}
 			brokerCR := &broker.Broker{}
 
 			By("recording initial checksum")
@@ -1323,7 +1235,6 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 			}, existingClusterTimeout, existingClusterInterval).Should(BeTrue())
 
 			UninstallCert(appCertName, defaultNamespace)
-			UninstallCert(sharedOperandCertName, defaultNamespace)
 		})
 	})
 })

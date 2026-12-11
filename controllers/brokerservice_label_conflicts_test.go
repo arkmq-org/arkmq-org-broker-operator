@@ -75,7 +75,7 @@ var _ = Describe("brokerservice label conflicts", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		broker := &v1beta2.Broker{}
-		err = cl.Get(context.TODO(), types.NamespacedName{Name: svcName, Namespace: ns}, broker)
+		err = cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(svcName), Namespace: ns}, broker)
 		Expect(err).NotTo(HaveOccurred())
 
 		labels := broker.Spec.Labels
@@ -137,7 +137,7 @@ var _ = Describe("brokerservice label conflicts", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		broker := &v1beta2.Broker{}
-		err = cl.Get(context.TODO(), types.NamespacedName{Name: svcName, Namespace: ns}, broker)
+		err = cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(svcName), Namespace: ns}, broker)
 		Expect(err).NotTo(HaveOccurred())
 
 		labels := broker.Spec.Labels

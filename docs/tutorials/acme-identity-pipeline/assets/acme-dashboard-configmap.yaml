@@ -349,7 +349,7 @@ data:
           },
           "targets": [
             {
-              "expr": "max by (pod) (container_memory_working_set_bytes{pod=~\"core-.*-ss-.*\",container=\"\"})",
+              "expr": "max by (pod) (container_memory_working_set_bytes{pod=~\"core-.*-0-.*\",container=\"\"})",
               "legendFormat": "{{pod}} working set",
               "refId": "A",
               "datasource": {
@@ -358,7 +358,7 @@ data:
               }
             },
             {
-              "expr": "sum by (pod) (kube_pod_container_resource_limits{pod=~\"core-.*-ss-.*\",resource=\"memory\"})",
+              "expr": "sum by (pod) (kube_pod_container_resource_limits{pod=~\"core-.*-0-.*\",resource=\"memory\"})",
               "legendFormat": "{{pod}} limit",
               "refId": "B",
               "datasource": {

@@ -90,17 +90,8 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 
 			serviceName := NextSpecResourceName()
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
+			sharedOperandCertName := common.DefaultOperandCertSecretName
 
 			crd := broker.BrokerService{
 				TypeMeta: metav1.TypeMeta{
@@ -191,7 +182,7 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
-			acceptorService := svc.NewServiceDefinitionForCR(types.NamespacedName{Namespace: defaultNamespace, Name: serviceName + "-acc"}, k8sClient, "acc-port", 61616, map[string]string{selectors.LabelAppKubernetesInstance: crd.Name}, nil, nil)
+			acceptorService := svc.NewServiceDefinitionForCR(types.NamespacedName{Namespace: defaultNamespace, Name: serviceName + "-acc"}, k8sClient, "acc-port", 61616, map[string]string{selectors.LabelBrokerService: crd.Name}, nil, nil)
 			Expect(k8sClient.Create(ctx, acceptorService)).Should(Succeed())
 			acceptorIngressHost := serviceName + "-" + defaultNamespace + "." + defaultTestIngressDomain
 			acceptorIngress := ingresses.NewIngressForCRWithSSL(nil, types.NamespacedName{Namespace: defaultNamespace, Name: serviceName + "-acc"}, nil, serviceName+"-acc", "61616", true, defaultTestIngressDomain, acceptorIngressHost, isOpenshift)
@@ -329,7 +320,7 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
 			By("scraping prometheus metrics")
-			serverName := common.OrdinalFQDNS(serviceName, defaultNamespace, 0)
+			serverName := common.BrokerFQDN(serviceName, defaultNamespace)
 
 			Eventually(func(g Gomega) {
 				bodyStr := scrapeMetrics(g, serverName, operatorClientCert)
@@ -359,7 +350,6 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 			}, existingClusterTimeout, existingClusterInterval).Should(BeTrue())
 
 			UninstallCert(appCertName, defaultNamespace)
-			UninstallCert(sharedOperandCertName, defaultNamespace)
 		})
 	})
 
@@ -383,20 +373,8 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 				Fail(fmt.Sprintf("Failed to create other namespace: %v", err))
 			}
 
-			// One server identity for the whole service: both app acceptors
-			// present this cert, so clients verify against it regardless of
-			// which port they land on.
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
+			sharedOperandCertName := common.DefaultOperandCertSecretName
 
 			crd := broker.BrokerService{
 				TypeMeta: metav1.TypeMeta{
@@ -523,7 +501,7 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 			alphaAccSvc := svc.NewServiceDefinitionForCR(
 				types.NamespacedName{Namespace: defaultNamespace, Name: serviceName + "-acc-alpha"},
 				k8sClient, "acc-port", alphaPort,
-				map[string]string{selectors.LabelAppKubernetesInstance: crd.Name}, nil, nil)
+				map[string]string{selectors.LabelBrokerService: crd.Name}, nil, nil)
 			Expect(k8sClient.Create(ctx, alphaAccSvc)).Should(Succeed())
 
 			alphaAccIng := ingresses.NewIngressForCRWithSSL(nil,
@@ -535,7 +513,7 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 			betaAccSvc := svc.NewServiceDefinitionForCR(
 				types.NamespacedName{Namespace: defaultNamespace, Name: serviceName + "-acc-beta"},
 				k8sClient, "acc-port", betaPort,
-				map[string]string{selectors.LabelAppKubernetesInstance: crd.Name}, nil, nil)
+				map[string]string{selectors.LabelBrokerService: crd.Name}, nil, nil)
 			Expect(k8sClient.Create(ctx, betaAccSvc)).Should(Succeed())
 
 			betaAccIng := ingresses.NewIngressForCRWithSSL(nil,
@@ -623,7 +601,7 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 			Expect(err).Should(BeNil())
 			Eventually(func() bool { return *betaReceived }, existingClusterTimeout, existingClusterInterval).Should(BeTrue())
 
-			serverName := common.OrdinalFQDNS(serviceName, defaultNamespace, 0)
+			serverName := common.BrokerFQDN(BrokerCRName(serviceName), defaultNamespace)
 
 			// Same reason the connect retries: the owner labels only reach the
 			// metrics endpoint once the broker has reloaded its exporter config.
@@ -768,7 +746,6 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 
 			UninstallCert(appAlpha.Name+common.AppCertSecretSuffix, defaultNamespace)
 			UninstallCert(appBeta.Name+common.AppCertSecretSuffix, appBeta.Namespace)
-			UninstallCert(sharedOperandCertName, defaultNamespace)
 		})
 	})
 

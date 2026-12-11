@@ -166,17 +166,17 @@ var _ = Describe("brokerservice resource watches", Label(unitLabel), func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		brokerCR := &v1beta2.Broker{}
-		err = cl.Get(context.TODO(), types.NamespacedName{Name: svcName, Namespace: ns}, brokerCR)
+		err = cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(svcName), Namespace: ns}, brokerCR)
 		Expect(err).NotTo(HaveOccurred(), "broker should exist after first reconcile")
 
 		Expect(cl.Delete(context.TODO(), brokerCR)).To(Succeed())
-		err = cl.Get(context.TODO(), types.NamespacedName{Name: svcName, Namespace: ns}, brokerCR)
+		err = cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(svcName), Namespace: ns}, brokerCR)
 		Expect(errors.IsNotFound(err)).To(BeTrue(), "broker should be deleted")
 
 		_, err = r.Reconcile(context.TODO(), req)
 		Expect(err).NotTo(HaveOccurred())
 
-		err = cl.Get(context.TODO(), types.NamespacedName{Name: svcName, Namespace: ns}, brokerCR)
+		err = cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(svcName), Namespace: ns}, brokerCR)
 		Expect(err).NotTo(HaveOccurred(), "broker should be recreated by reconcile")
 	})
 
@@ -284,7 +284,7 @@ var _ = Describe("brokerservice resource watches", Label(unitLabel), func() {
 			Expect(overrideSecret.GetOwnerReferences()).To(BeEmpty())
 
 			brokerCR := &v1beta2.Broker{}
-			Expect(cl.Get(context.TODO(), types.NamespacedName{Name: svcName, Namespace: ns}, brokerCR)).To(Succeed())
+			Expect(cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(svcName), Namespace: ns}, brokerCR)).To(Succeed())
 			Expect(brokerCR.GetOwnerReferences()).To(BeEmpty())
 
 			k8sSvc := &corev1.Service{}

@@ -14,7 +14,6 @@ import (
 	brokerversion "github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/broker/version"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/utils/channels"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/utils/common"
-	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/utils/namer"
 	"github.com/go-logr/logr"
 	routev1 "github.com/openshift/api/route/v1"
 	appsv1 "k8s.io/api/apps/v1"
@@ -31,7 +30,7 @@ import (
 
 var lastStatusMap map[types.NamespacedName]olm.DeploymentStatus = make(map[types.NamespacedName]olm.DeploymentStatus)
 
-func ProcessStatus(cr *v1beta2.Broker, client rtclient.Client, namespacedName types.NamespacedName, namer common.Namers, reconcileError error, logger logr.Logger) {
+func ProcessStatus(cr *v1beta2.Broker, client rtclient.Client, namespacedName types.NamespacedName, reconcileError error, logger logr.Logger) {
 
 	updateVersionStatus(cr, logger)
 
@@ -111,7 +110,7 @@ func updatePodStatus(client rtclient.Client, namespacedName types.NamespacedName
 		lastStatusMap[namespacedName] = lastStatus
 	}
 
-	ssNamespacedName := types.NamespacedName{Name: namer.CrToSS(namespacedName.Name), Namespace: namespacedName.Namespace}
+	ssNamespacedName := types.NamespacedName{Name: namespacedName.Name, Namespace: namespacedName.Namespace}
 	sfsFound := &appsv1.StatefulSet{}
 	err := client.Get(context.TODO(), ssNamespacedName, sfsFound)
 	if err == nil {

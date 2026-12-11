@@ -89,15 +89,13 @@ var _ = Describe("broker controller unit", func() {
 			DeferCleanup(common.UnsetOperatorNameSpace)
 
 			r := NewBrokerReconciler(&NillCluster{}, ctrl.Log, isOpenshift)
-			namer := MakeNamersForBroker(cr)
-
-			reconciler1 := NewBrokerReconcilerImpl(cr, *MakeNamersForBroker(cr), r, ctrl.Log)
+			reconciler1 := NewBrokerReconcilerImpl(cr, r, ctrl.Log)
 			firstPTS, err := reconciler1.PodTemplateSpecForCR(&appsv1.StatefulSet{})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(firstPTS.Spec.InitContainers).To(HaveLen(1), "should have one sidecar init container")
 
 			deployed = &appsv1.StatefulSet{
-				ObjectMeta: v1.ObjectMeta{Name: namer.SsNameBuilder.Name(), Namespace: ns},
+				ObjectMeta: v1.ObjectMeta{Name: cr.Name, Namespace: ns},
 				Spec:       appsv1.StatefulSetSpec{Template: *firstPTS},
 			}
 
@@ -119,12 +117,12 @@ var _ = Describe("broker controller unit", func() {
 			applyServerSideDefaults(deployed.Spec.Template.Spec.Containers)
 
 			currentClone := deployed.DeepCopy()
-			reconciler2 = NewBrokerReconcilerImpl(cr, *MakeNamersForBroker(cr), r, ctrl.Log)
+			reconciler2 = NewBrokerReconcilerImpl(cr, r, ctrl.Log)
 			secondPTS, err := reconciler2.PodTemplateSpecForCR(currentClone)
 			Expect(err).NotTo(HaveOccurred())
 
 			requested = &appsv1.StatefulSet{
-				ObjectMeta: v1.ObjectMeta{Name: namer.SsNameBuilder.Name(), Namespace: ns},
+				ObjectMeta: v1.ObjectMeta{Name: cr.Name, Namespace: ns},
 				Spec:       appsv1.StatefulSetSpec{Template: *secondPTS},
 			}
 		})
@@ -159,13 +157,12 @@ var _ = Describe("broker controller unit", func() {
 		})
 	})
 
-	It("makes namers for broker using recommended Kubernetes labels", Label(unitLabel), func() {
+	It("broker labels use recommended Kubernetes labels", Label(unitLabel), func() {
 		cr := &v1beta2.Broker{
 			ObjectMeta: v1.ObjectMeta{Name: "my-broker"},
 		}
 
-		namer := MakeNamersForBroker(cr)
-		labels := namer.LabelBuilder.Labels()
+		labels := selectors.BrokerLabels(cr.Name)
 
 		Expect(labels[selectors.LabelAppKubernetesName]).To(Equal(selectors.BrokerLabelAppKubernetesNameValue))
 		Expect(labels[selectors.LabelAppKubernetesInstance]).To(Equal("my-broker"))
@@ -177,8 +174,7 @@ var _ = Describe("broker controller unit", func() {
 		_, hasActiveMQArtemis := labels[selectors.LabelActiveMQArtemisKey]
 		Expect(hasActiveMQArtemis).To(BeFalse())
 
-		defaultLabels := GetDefaultLabelsForBroker(cr)
-		Expect(labels).To(Equal(defaultLabels))
+		Expect(labels).To(Equal(selectors.BrokerLabels(cr.Name)))
 	})
 
 	Context("validate reserved labels for broker", func() {
@@ -342,7 +338,7 @@ var _ = Describe("broker controller unit", func() {
 
 		ss := &appsv1.StatefulSet{
 			ObjectMeta: v1.ObjectMeta{
-				Name:      "my-broker-ss",
+				Name:      "my-broker",
 				Namespace: "test-ns",
 				OwnerReferences: []v1.OwnerReference{
 					{Kind: "Broker", Name: "my-broker", APIVersion: "broker.arkmq.org/v1beta2"},
@@ -351,10 +347,10 @@ var _ = Describe("broker controller unit", func() {
 		}
 		pod := &corev1.Pod{
 			ObjectMeta: v1.ObjectMeta{
-				Name:      "my-broker-ss-0",
+				Name:      "my-broker-0",
 				Namespace: "test-ns",
 				OwnerReferences: []v1.OwnerReference{
-					{Kind: "StatefulSet", Name: "my-broker-ss", APIVersion: "apps/v1"},
+					{Kind: "StatefulSet", Name: "my-broker", APIVersion: "apps/v1"},
 				},
 			},
 		}
@@ -374,16 +370,16 @@ var _ = Describe("broker controller unit", func() {
 
 		ss := &appsv1.StatefulSet{
 			ObjectMeta: v1.ObjectMeta{
-				Name:      "my-broker-ss",
+				Name:      "my-broker",
 				Namespace: "test-ns",
 			},
 		}
 		pod := &corev1.Pod{
 			ObjectMeta: v1.ObjectMeta{
-				Name:      "my-broker-ss-0",
+				Name:      "my-broker-0",
 				Namespace: "test-ns",
 				OwnerReferences: []v1.OwnerReference{
-					{Kind: "StatefulSet", Name: "my-broker-ss", APIVersion: "apps/v1"},
+					{Kind: "StatefulSet", Name: "my-broker", APIVersion: "apps/v1"},
 				},
 			},
 		}
@@ -525,8 +521,7 @@ var _ = Describe("broker controller unit", func() {
 			common.SetOperatorNameSpace(ns)
 			DeferCleanup(common.UnsetOperatorNameSpace)
 
-			namer := MakeNamersForBroker(cr)
-			reconciler := NewBrokerReconcilerImpl(cr, *namer, NewBrokerReconciler(&NillCluster{}, ctrl.Log, isOpenshift), ctrl.Log)
+			reconciler := NewBrokerReconcilerImpl(cr, NewBrokerReconciler(&NillCluster{}, ctrl.Log, isOpenshift), ctrl.Log)
 
 			var err error
 			pts, err = reconciler.PodTemplateSpecForCR(&appsv1.StatefulSet{})
@@ -620,8 +615,7 @@ var _ = Describe("broker controller unit", func() {
 			Spec:       v1beta2.BrokerSpec{},
 		}
 
-		namer := MakeNamersForBroker(cr)
-		envVars := MakeEnvVarArrayForCRForBroker(cr, *namer)
+		envVars := MakeEnvVarArrayForCRForBroker(cr)
 
 		Expect(envVars).To(BeEmpty(), "Broker CR with empty Spec.Env must produce no env vars")
 	})
@@ -638,8 +632,7 @@ var _ = Describe("broker controller unit", func() {
 			},
 		}
 
-		namer := MakeNamersForBroker(cr)
-		envVars := MakeEnvVarArrayForCRForBroker(cr, *namer)
+		envVars := MakeEnvVarArrayForCRForBroker(cr)
 
 		Expect(envVars).To(HaveLen(3))
 		Expect(envVars[0].Name).To(Equal("MY_VAR"))
@@ -656,8 +649,7 @@ var _ = Describe("broker controller unit", func() {
 			Spec:       v1beta2.BrokerSpec{},
 		}
 
-		namer := MakeNamersForBroker(cr)
-		envVars := MakeEnvVarArrayForCRForBroker(cr, *namer)
+		envVars := MakeEnvVarArrayForCRForBroker(cr)
 
 		for _, e := range envVars {
 			Expect(e.Name).NotTo(Equal(environments.ExtraBrokerPropertiesEnvVar),
@@ -665,7 +657,7 @@ var _ = Describe("broker controller unit", func() {
 		}
 
 		r := NewBrokerReconciler(&NillCluster{}, ctrl.Log, isOpenshift)
-		ri := NewBrokerReconcilerImpl(cr, *MakeNamersForBroker(cr), r, ctrl.Log)
+		ri := NewBrokerReconcilerImpl(cr, r, ctrl.Log)
 		result := ri.brokerPropertiesConfigSystemPropValue("/config/", "my-resource")
 		Expect(strings.Contains(result, "EXTRA_BROKER_PROPERTIES")).To(BeFalse(),
 			"brokerPropertiesConfigSystemPropValue must not contain the token when EXTRA_BROKER_PROPERTIES is unset")
@@ -686,8 +678,7 @@ var _ = Describe("broker controller unit", func() {
 			},
 		}
 
-		namer := MakeNamersForBroker(cr)
-		envVars := MakeEnvVarArrayForCRForBroker(cr, *namer)
+		envVars := MakeEnvVarArrayForCRForBroker(cr)
 
 		found := false
 		for _, e := range envVars {
@@ -700,7 +691,7 @@ var _ = Describe("broker controller unit", func() {
 		Expect(found).To(BeTrue(), "EXTRA_BROKER_PROPERTIES with user value must be in env array")
 
 		r := NewBrokerReconciler(&NillCluster{}, ctrl.Log, isOpenshift)
-		ri := NewBrokerReconcilerImpl(cr, *MakeNamersForBroker(cr), r, ctrl.Log)
+		ri := NewBrokerReconcilerImpl(cr, r, ctrl.Log)
 		result := ri.brokerPropertiesConfigSystemPropValue("/config/", "my-resource")
 		Expect(strings.HasSuffix(result, ",${EXTRA_BROKER_PROPERTIES}")).To(BeTrue(),
 			"brokerPropertiesConfigSystemPropValue must end with ,${EXTRA_BROKER_PROPERTIES} when user has set it")
@@ -712,7 +703,7 @@ var _ = Describe("broker controller unit", func() {
 		}
 
 		r := NewBrokerReconciler(&NillCluster{}, ctrl.Log, isOpenshift)
-		ri := NewBrokerReconcilerImpl(cr, *MakeNamersForBroker(cr), r, ctrl.Log)
+		ri := NewBrokerReconcilerImpl(cr, r, ctrl.Log)
 		result := ri.brokerPropertiesConfigSystemPropValue("/config/", "my-resource")
 		Expect(result).To(Equal("-Dbroker.properties=/config/my-resource/"),
 			"the directory must be loaded so the restricted *.json entries next to broker.properties apply")
@@ -729,7 +720,7 @@ var _ = Describe("broker controller unit", func() {
 		}
 
 		r := NewBrokerReconciler(&NillCluster{}, ctrl.Log, isOpenshift)
-		ri := NewBrokerReconcilerImpl(cr, *MakeNamersForBroker(cr), r, ctrl.Log)
+		ri := NewBrokerReconcilerImpl(cr, r, ctrl.Log)
 		result := ri.brokerPropertiesConfigSystemPropValue("/config/", "my-resource")
 		Expect(result).To(Equal("-Dbroker.properties=/config/my-resource/," + common.SecretPathBase + "my" + common.BrokerPropsSuffix + "/"))
 		Expect(result).NotTo(ContainSubstring("STATEFUL_SET_ORDINAL"))
@@ -790,8 +781,7 @@ var _ = Describe("broker controller unit", func() {
 					},
 				}
 
-				namer := MakeNamersForBroker(cr)
-				envVars := MakeEnvVarArrayForCRForBroker(cr, *namer)
+				envVars := MakeEnvVarArrayForCRForBroker(cr)
 
 				found := false
 				for _, e := range envVars {
@@ -804,7 +794,7 @@ var _ = Describe("broker controller unit", func() {
 				Expect(found).To(BeTrue(), "EXTRA_BROKER_PROPERTIES with valueFrom must be in env array")
 
 				r := NewBrokerReconciler(&NillCluster{}, ctrl.Log, isOpenshift)
-				ri := NewBrokerReconcilerImpl(cr, *MakeNamersForBroker(cr), r, ctrl.Log)
+				ri := NewBrokerReconcilerImpl(cr, r, ctrl.Log)
 				result := ri.brokerPropertiesConfigSystemPropValue("/config/", "my-resource")
 				Expect(strings.HasSuffix(result, ",${EXTRA_BROKER_PROPERTIES}")).To(BeTrue(),
 					"brokerPropertiesConfigSystemPropValue must end with ,${EXTRA_BROKER_PROPERTIES}")
@@ -894,7 +884,7 @@ var _ = Describe("broker controller unit", func() {
 			Scheme: s,
 			log:    ctrl.Log,
 		}
-		reconciler := NewBrokerReconcilerImpl(cr, *MakeNamersForBroker(cr), r, ctrl.Log)
+		reconciler := NewBrokerReconcilerImpl(cr, r, ctrl.Log)
 		reconciler.client = cl
 
 		sidecarName := crName + sidecarSecretSuffix

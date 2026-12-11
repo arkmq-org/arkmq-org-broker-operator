@@ -26,8 +26,6 @@ import (
 	"time"
 
 	"github.com/Azure/go-amqp"
-	cmv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
-	cmmetav1 "github.com/cert-manager/cert-manager/pkg/apis/meta/v1"
 	"github.com/eclipse/paho.golang/autopaho"
 	"github.com/eclipse/paho.golang/paho"
 	. "github.com/onsi/ginkgo/v2"
@@ -68,21 +66,7 @@ var _ = Describe("broker-service address drain on removal", Label("verySlow", "b
 
 	// helper: create a BrokerService with certs and wait for it to exist
 	setupService := func(ctx context.Context, serviceName string, selectorLabels map[string]string) broker.BrokerService {
-		sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-		InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-			candidate.Spec.SecretName = sharedOperandCertName
-			candidate.Spec.CommonName = serviceName
-			candidate.Spec.DNSNames = []string{
-				serviceName,
-				fmt.Sprintf("%s.%s", serviceName, defaultNamespace),
-				fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()),
-				common.ClusterDNSWildCard(serviceName, defaultNamespace),
-			}
-			candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-				Name: caIssuer.Name,
-				Kind: "ClusterIssuer",
-			}
-		})
+		EnsureSharedOperandPKI(defaultNamespace)
 
 		service := broker.BrokerService{
 			TypeMeta: metav1.TypeMeta{
@@ -214,7 +198,7 @@ var _ = Describe("broker-service address drain on removal", Label("verySlow", "b
 		accService := svc.NewServiceDefinitionForCR(
 			types.NamespacedName{Namespace: defaultNamespace, Name: accServiceName},
 			k8sClient, "acc-port", appPort,
-			map[string]string{selectors.LabelAppKubernetesInstance: serviceName}, nil, nil)
+			map[string]string{selectors.LabelBrokerService: serviceName}, nil, nil)
 		Expect(k8sClient.Create(ctx, accService)).Should(Succeed())
 
 		acceptorIngressHost := accServiceName + "-" + defaultNamespace + "." + defaultTestIngressDomain
@@ -224,7 +208,7 @@ var _ = Describe("broker-service address drain on removal", Label("verySlow", "b
 			defaultTestIngressDomain, acceptorIngressHost, isOpenshift)
 		Expect(k8sClient.Create(ctx, accIngress)).Should(Succeed())
 
-		operandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
+		operandCertName := common.DefaultOperandCertSecretName
 		operandSecret, err := secrets.RetriveSecret(
 			types.NamespacedName{Namespace: defaultNamespace, Name: operandCertName},
 			make(map[string]string), k8sClient)
@@ -550,7 +534,6 @@ var _ = Describe("broker-service address drain on removal", Label("verySlow", "b
 				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: serviceName, Namespace: defaultNamespace}, &broker.BrokerService{})).ToNot(BeNil())
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 			CleanupAppCerts(appName, defaultNamespace)
-			CleanupServiceCerts(serviceName, defaultNamespace)
 
 		})
 	})
@@ -660,7 +643,6 @@ var _ = Describe("broker-service address drain on removal", Label("verySlow", "b
 				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: serviceName, Namespace: defaultNamespace}, &broker.BrokerService{})).ToNot(BeNil())
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 			CleanupAppCerts(appName, defaultNamespace)
-			CleanupServiceCerts(serviceName, defaultNamespace)
 		})
 	})
 
@@ -826,7 +808,6 @@ var _ = Describe("broker-service address drain on removal", Label("verySlow", "b
 				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: serviceName, Namespace: defaultNamespace}, &broker.BrokerService{})).ToNot(BeNil())
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 			CleanupAppCerts(appName, defaultNamespace)
-			CleanupServiceCerts(serviceName, defaultNamespace)
 		})
 	})
 
@@ -931,7 +912,6 @@ var _ = Describe("broker-service address drain on removal", Label("verySlow", "b
 				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: serviceName, Namespace: defaultNamespace}, &broker.BrokerService{})).ToNot(BeNil())
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 			CleanupAppCerts(appName, defaultNamespace)
-			CleanupServiceCerts(serviceName, defaultNamespace)
 		})
 	})
 
@@ -1055,7 +1035,6 @@ var _ = Describe("broker-service address drain on removal", Label("verySlow", "b
 				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: serviceName, Namespace: defaultNamespace}, &broker.BrokerService{})).ToNot(BeNil())
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 			CleanupAppCerts(appName, defaultNamespace)
-			CleanupServiceCerts(serviceName, defaultNamespace)
 		})
 	})
 
@@ -1209,7 +1188,6 @@ var _ = Describe("broker-service address drain on removal", Label("verySlow", "b
 				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: serviceName, Namespace: defaultNamespace}, &broker.BrokerService{})).ToNot(BeNil())
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 			CleanupAppCerts(appName, defaultNamespace)
-			CleanupServiceCerts(serviceName, defaultNamespace)
 		})
 	})
 
@@ -1304,7 +1282,6 @@ var _ = Describe("broker-service address drain on removal", Label("verySlow", "b
 				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: serviceName, Namespace: defaultNamespace}, &broker.BrokerService{})).ToNot(BeNil())
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 			CleanupAppCerts(appName, defaultNamespace)
-			CleanupServiceCerts(serviceName, defaultNamespace)
 		})
 	})
 
@@ -1403,7 +1380,6 @@ var _ = Describe("broker-service address drain on removal", Label("verySlow", "b
 				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: serviceName, Namespace: defaultNamespace}, &broker.BrokerService{})).ToNot(BeNil())
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 			CleanupAppCerts(appName, defaultNamespace)
-			CleanupServiceCerts(serviceName, defaultNamespace)
 		})
 	})
 
@@ -1544,7 +1520,6 @@ var _ = Describe("broker-service address drain on removal", Label("verySlow", "b
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 			CleanupAppCerts(app1Name, defaultNamespace)
 			CleanupAppCerts(app2Name, defaultNamespace)
-			CleanupServiceCerts(serviceName, defaultNamespace)
 		})
 	})
 
@@ -1662,7 +1637,6 @@ var _ = Describe("broker-service address drain on removal", Label("verySlow", "b
 				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: serviceName, Namespace: defaultNamespace}, &broker.BrokerService{})).ToNot(BeNil())
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 			CleanupAppCerts(appName, defaultNamespace)
-			CleanupServiceCerts(serviceName, defaultNamespace)
 		})
 	})
 
@@ -1786,7 +1760,6 @@ var _ = Describe("broker-service address drain on removal", Label("verySlow", "b
 				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: serviceName, Namespace: defaultNamespace}, &broker.BrokerService{})).ToNot(BeNil())
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 			CleanupAppCerts(appName, defaultNamespace)
-			CleanupServiceCerts(serviceName, defaultNamespace)
 		})
 	})
 
@@ -1933,7 +1906,6 @@ var _ = Describe("broker-service address drain on removal", Label("verySlow", "b
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 			CleanupAppCerts(ownerAppName, defaultNamespace)
 			CleanupAppCerts(producerAppName, defaultNamespace)
-			CleanupServiceCerts(serviceName, defaultNamespace)
 		})
 	})
 })

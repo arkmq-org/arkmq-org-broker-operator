@@ -214,7 +214,7 @@ var _ = Describe("brokerservice finalizer unit", Label(unitLabel), func() {
 			Expect(cl.Get(context.TODO(), types.NamespacedName{Name: secretName, Namespace: ns}, appSecret)).To(Succeed())
 
 			brokerCR := &v1beta2.Broker{}
-			Expect(cl.Get(context.TODO(), req.NamespacedName, brokerCR)).To(Succeed())
+			Expect(cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(req.Name), Namespace: req.Namespace}, brokerCR)).To(Succeed())
 			brokerCR.Status.Conditions = []metav1.Condition{
 				{Type: v1beta2.ReadyConditionType, Status: metav1.ConditionTrue, Reason: "Ready"},
 				{Type: v1beta2.DeployedConditionType, Status: metav1.ConditionTrue, Reason: "Ready"},
@@ -251,7 +251,7 @@ var _ = Describe("brokerservice finalizer unit", Label(unitLabel), func() {
 
 			By("keeping broker in sync with latest secret version")
 			Expect(cl.Get(context.TODO(), types.NamespacedName{Name: secretName, Namespace: ns}, appSecret)).To(Succeed())
-			Expect(cl.Get(context.TODO(), req.NamespacedName, brokerCR)).To(Succeed())
+			Expect(cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(req.Name), Namespace: req.Namespace}, brokerCR)).To(Succeed())
 			brokerCR.Status.ExternalConfigs = []v1beta2.BrokerExternalConfigStatus{
 				{Name: secretName, DataChecksum: brokerproperties.DataChecksum(appSecret.Data)},
 			}
@@ -463,7 +463,7 @@ var _ = Describe("brokerservice finalizer unit", Label(unitLabel), func() {
 			Expect(cl.Get(context.TODO(), types.NamespacedName{Name: secretName, Namespace: ns}, appSecret)).To(Succeed())
 
 			brokerCR := &v1beta2.Broker{}
-			Expect(cl.Get(context.TODO(), req.NamespacedName, brokerCR)).To(Succeed())
+			Expect(cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(req.Name), Namespace: req.Namespace}, brokerCR)).To(Succeed())
 			brokerCR.Status.Conditions = []metav1.Condition{
 				{Type: v1beta2.ReadyConditionType, Status: metav1.ConditionTrue, Reason: "Ready"},
 			}
@@ -558,8 +558,9 @@ var _ = Describe("brokerservice finalizer unit", Label(unitLabel), func() {
 			Expect(cl.Get(context.TODO(), types.NamespacedName{Name: appSecretName, Namespace: ns}, appSecret)).To(Succeed(),
 				"app-properties secret should exist after first reconcile")
 
+			brokerNsName := types.NamespacedName{Name: BrokerCRName(req.Name), Namespace: req.Namespace}
 			brokerCR := &v1beta2.Broker{}
-			Expect(cl.Get(context.TODO(), req.NamespacedName, brokerCR)).To(Succeed(),
+			Expect(cl.Get(context.TODO(), brokerNsName, brokerCR)).To(Succeed(),
 				"Broker CR should exist after first reconcile")
 
 			k8sSvc := &corev1.Service{}
@@ -589,7 +590,7 @@ var _ = Describe("brokerservice finalizer unit", Label(unitLabel), func() {
 			Expect(errors.IsNotFound(cl.Get(context.TODO(), types.NamespacedName{Name: appSecretName, Namespace: ns}, &corev1.Secret{}))).To(BeTrue(),
 				"app-properties secret should be deleted when service is deleted")
 
-			Expect(errors.IsNotFound(cl.Get(context.TODO(), req.NamespacedName, &v1beta2.Broker{}))).To(BeTrue(),
+			Expect(errors.IsNotFound(cl.Get(context.TODO(), brokerNsName, &v1beta2.Broker{}))).To(BeTrue(),
 				"Broker CR should be deleted when service is deleted")
 
 			Expect(errors.IsNotFound(cl.Get(context.TODO(), req.NamespacedName, &corev1.Service{}))).To(BeTrue(),

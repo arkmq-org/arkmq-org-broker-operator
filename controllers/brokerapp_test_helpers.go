@@ -468,7 +468,7 @@ func WithCerts(objects ...client.Object) []client.Object {
 			}
 			add(common.GetOperatorCertSecretName(), res.Namespace, "operator")
 			addCA(res.Namespace)
-			add(res.Name+"-"+common.DefaultOperandCertSecretName, res.Namespace, res.Name)
+			add(common.DefaultOperandCertSecretName, res.Namespace, "arkmq-org-broker-operand")
 		}
 	}
 	return objects
