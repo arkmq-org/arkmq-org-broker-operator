@@ -107,7 +107,7 @@ var _ = Describe("service monitor unit", func() {
 
 		tlsConfig := trackedServiceMonitor(reconciler.ReconcilerLoop, monitoring.WiringName(testServiceName)).Spec.Endpoints[0].TLSConfig
 
-		Expect(*tlsConfig.ServerName).To(Equal(common.BrokerFQDN(testServiceName+"-0", serviceTestNamespace)))
+		Expect(*tlsConfig.ServerName).To(Equal(common.BrokerFQDN(BrokerCRName(testServiceName), serviceTestNamespace)))
 	})
 
 	It("presents the prometheus identity", Label(unitLabel), func() {

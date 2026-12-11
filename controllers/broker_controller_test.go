@@ -41,7 +41,6 @@ import (
 	v1beta2 "github.com/arkmq-org/arkmq-org-broker-operator/v2/api/v1beta2"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/brokerproperties"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/utils/common"
-	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/utils/namer"
 	ctrl "sigs.k8s.io/controller-runtime"
 )
 
@@ -108,7 +107,7 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 			var ssGeneration int64
 
 			ssKey := types.NamespacedName{
-				Name:      namer.CrToSS(crd.Name),
+				Name:      crd.Name,
 				Namespace: defaultNamespace,
 			}
 			currentSS := &appsv1.StatefulSet{}
@@ -162,7 +161,7 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
 			pod0Key := types.NamespacedName{
-				Name:      namer.CrToSSOrdinal(crd.Name, 0),
+				Name:      crd.Name + "-0",
 				Namespace: defaultNamespace,
 			}
 			currentPod := &corev1.Pod{}
@@ -175,7 +174,7 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 			By("verifying pod not stuck in terminating")
 			Eventually(func(g Gomega) {
 				g.Expect(k8sClient.Get(ctx, pod0Key, currentPod)).ShouldNot(Succeed())
-			}, "10s").Should(Succeed())
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
 		})
 	})
