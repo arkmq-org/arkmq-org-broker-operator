@@ -49,7 +49,7 @@ var _ = Describe("service monitor unit", func() {
 	It("ServiceMonitor targets broker-level services, not the BrokerService's headless service", Label(unitLabel), func() {
 		reconciler := serviceReconcilerFor()
 
-		Expect(reconciler.processService()).To(Succeed())
+		Expect(reconciler.processService(nil)).To(Succeed())
 		reconciler.processMonitoring()
 
 		serviceMonitor := trackedServiceMonitor(reconciler.ReconcilerLoop, monitoring.WiringName(testServiceName))
@@ -70,7 +70,7 @@ var _ = Describe("service monitor unit", func() {
 	It("selects the service's own Service by the service label alone", Label(unitLabel), func() {
 		reconciler := serviceReconcilerFor()
 
-		Expect(reconciler.processService()).To(Succeed())
+		Expect(reconciler.processService(nil)).To(Succeed())
 		reconciler.processMonitoring()
 
 		serviceMonitor := trackedServiceMonitor(reconciler.ReconcilerLoop, monitoring.WiringName(testServiceName))

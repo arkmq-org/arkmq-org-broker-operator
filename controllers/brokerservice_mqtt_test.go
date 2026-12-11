@@ -51,7 +51,7 @@ import (
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/monitoring"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/resources/ingresses"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/resources/secrets"
-	svc "github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/resources/services"
+
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/utils/common"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/utils/selectors"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -182,10 +182,8 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
-			acceptorService := svc.NewServiceDefinitionForCR(types.NamespacedName{Namespace: defaultNamespace, Name: serviceName + "-acc"}, k8sClient, "acc-port", 61616, map[string]string{selectors.LabelBrokerService: crd.Name}, nil, nil)
-			Expect(k8sClient.Create(ctx, acceptorService)).Should(Succeed())
 			acceptorIngressHost := serviceName + "-" + defaultNamespace + "." + defaultTestIngressDomain
-			acceptorIngress := ingresses.NewIngressForCRWithSSL(nil, types.NamespacedName{Namespace: defaultNamespace, Name: serviceName + "-acc"}, nil, serviceName+"-acc", "61616", true, defaultTestIngressDomain, acceptorIngressHost, isOpenshift)
+			acceptorIngress := ingresses.NewIngressForCRWithSSL(nil, types.NamespacedName{Namespace: defaultNamespace, Name: serviceName + "-acc"}, nil, serviceName, "61616", true, defaultTestIngressDomain, acceptorIngressHost, isOpenshift)
 			Expect(k8sClient.Create(ctx, acceptorIngress)).Should(Succeed())
 
 			sharedOperandCertNameSecret, err := secrets.RetriveSecret(types.NamespacedName{Namespace: defaultNamespace, Name: sharedOperandCertName}, make(map[string]string), k8sClient)
@@ -335,9 +333,6 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 
 			By("removing acceptor ingress")
 			Expect(k8sClient.Delete(ctx, acceptorIngress)).Should(Succeed())
-
-			By("removing acceptor service")
-			Expect(k8sClient.Delete(ctx, acceptorService)).Should(Succeed())
 
 			By("removing app")
 			Expect(k8sClient.Delete(ctx, createdApp)).Should(Succeed())
@@ -498,27 +493,15 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 			Expect(alphaPort).ShouldNot(Equal(betaPort), "port collision: both apps got the same port")
 
 			By("creating per-app acceptor services + ingresses")
-			alphaAccSvc := svc.NewServiceDefinitionForCR(
-				types.NamespacedName{Namespace: defaultNamespace, Name: serviceName + "-acc-alpha"},
-				k8sClient, "acc-port", alphaPort,
-				map[string]string{selectors.LabelBrokerService: crd.Name}, nil, nil)
-			Expect(k8sClient.Create(ctx, alphaAccSvc)).Should(Succeed())
-
 			alphaAccIng := ingresses.NewIngressForCRWithSSL(nil,
 				types.NamespacedName{Namespace: defaultNamespace, Name: serviceName + "-acc-alpha"},
-				nil, serviceName+"-acc-alpha", fmt.Sprintf("%d", alphaPort), true,
+				nil, serviceName, fmt.Sprintf("%d", alphaPort), true,
 				defaultTestIngressDomain, alphaIngressHost, isOpenshift)
 			Expect(k8sClient.Create(ctx, alphaAccIng)).Should(Succeed())
 
-			betaAccSvc := svc.NewServiceDefinitionForCR(
-				types.NamespacedName{Namespace: defaultNamespace, Name: serviceName + "-acc-beta"},
-				k8sClient, "acc-port", betaPort,
-				map[string]string{selectors.LabelBrokerService: crd.Name}, nil, nil)
-			Expect(k8sClient.Create(ctx, betaAccSvc)).Should(Succeed())
-
 			betaAccIng := ingresses.NewIngressForCRWithSSL(nil,
 				types.NamespacedName{Namespace: defaultNamespace, Name: serviceName + "-acc-beta"},
-				nil, serviceName+"-acc-beta", fmt.Sprintf("%d", betaPort), true,
+				nil, serviceName, fmt.Sprintf("%d", betaPort), true,
 				defaultTestIngressDomain, betaIngressHost, isOpenshift)
 			Expect(k8sClient.Create(ctx, betaAccIng)).Should(Succeed())
 
@@ -719,10 +702,6 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 			By("removing acceptor ingresses")
 			Expect(k8sClient.Delete(ctx, alphaAccIng)).Should(Succeed())
 			Expect(k8sClient.Delete(ctx, betaAccIng)).Should(Succeed())
-
-			By("removing acceptor services")
-			Expect(k8sClient.Delete(ctx, alphaAccSvc)).Should(Succeed())
-			Expect(k8sClient.Delete(ctx, betaAccSvc)).Should(Succeed())
 
 			By("removing apps and waiting for finalizers")
 			Expect(k8sClient.Delete(ctx, &appAlpha)).Should(Succeed())
