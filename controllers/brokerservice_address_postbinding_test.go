@@ -976,8 +976,8 @@ var _ = Describe("broker-service address post-binding validation", Label("bsvc")
 				g.Expect(deployedCond.Status).Should(Equal(metav1.ConditionTrue))
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
-			serverName := common.BrokerFQDN(serviceName, defaultNamespace)
-			brokerName := environments.ResolveBrokerNameFromEnvs(nil, serviceName)
+			serverName := common.BrokerFQDN(BrokerCRName(serviceName), defaultNamespace)
+			brokerName := environments.ResolveBrokerNameFromEnvs(nil, BrokerCRName(serviceName))
 			jolokiaAgent := artemis.GetArtemisAgentForRestricted(k8sClient, brokerName, serverName, ctrl.Log)
 
 			By("querying jolokia and verifying 'orders' queue exists on the broker")
