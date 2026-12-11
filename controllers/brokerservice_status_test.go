@@ -363,7 +363,7 @@ var _ = Describe("broker-service status conditions", Label("bsvc"), func() {
 			Eventually(func(g Gomega) {
 				g.Expect(k8sClient.Get(ctx, brokerKey, brokerCrd)).Should(Succeed())
 				for _, externalConfig := range brokerCrd.Status.ExternalConfigs {
-					if externalConfig.Name == AppPropertiesSecretName(brokerCrd.Name) {
+					if externalConfig.Name == AppPropertiesSecretName(crd.Name) {
 						initialConfigRV = externalConfig.DataChecksum
 					}
 				}
@@ -389,7 +389,7 @@ var _ = Describe("broker-service status conditions", Label("bsvc"), func() {
 			Eventually(func(g Gomega) {
 				g.Expect(k8sClient.Get(ctx, brokerKey, brokerCrd)).Should(Succeed())
 				for _, externalConfig := range brokerCrd.Status.ExternalConfigs {
-					if externalConfig.Name == AppPropertiesSecretName(brokerCrd.Name) {
+					if externalConfig.Name == AppPropertiesSecretName(crd.Name) {
 						updatedConfigRV = externalConfig.DataChecksum
 					}
 				}

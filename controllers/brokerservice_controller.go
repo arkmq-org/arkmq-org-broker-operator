@@ -336,8 +336,11 @@ func (reconciler *BrokerServiceInstanceReconciler) processMonitoring() {
 	}
 
 	reconciler.TrackDesired(monitoring.BuildServiceMonitor(monitoring.ScrapeTarget{
-		Owner:            instance,
-		ServiceSelector:  map[string]string{selectors.LabelBrokerService: instance.Name},
+		Owner: instance,
+		ServiceSelector: map[string]string{
+			selectors.LabelBrokerService:     instance.Name,
+			selectors.LabelAppKubernetesName: selectors.BrokerLabelAppKubernetesNameValue,
+		},
 		ServerName:       common.BrokerFQDN(reconciler.brokerCRName(), instance.Namespace),
 		ClientCertSecret: promCertSecret,
 		CA:               caRef,
@@ -774,7 +777,6 @@ func (reconciler *BrokerServiceInstanceReconciler) processService() error {
 	desired.Spec.Selector = map[string]string{
 		selectors.LabelBrokerService: reconciler.instance.Name,
 	}
-	// for the generated ServiceMonitor to find this Service and its metrics port
 	desired.Labels = serviceLabels(reconciler.instance)
 	desired.Spec.Ports = []corev1.ServicePort{{
 		Name:       monitoring.PortName,
@@ -786,10 +788,9 @@ func (reconciler *BrokerServiceInstanceReconciler) processService() error {
 	return nil
 }
 
-// serviceLabels carries the recommended labels its ServiceMonitor does, but not
-// app.kubernetes.io/name, which marks what the Broker of the same name manages.
-// The ServiceMonitor selects on broker.arkmq.org/service alone: the Broker's own
-// Services share the instance label.
+// serviceLabels for the BrokerService's headless service. Omits app.kubernetes.io/name
+// so the ServiceMonitor (which selects on name + broker-service) targets the
+// Broker controller's per-broker services, not this load-balancing service.
 func serviceLabels(instance *broker.BrokerService) map[string]string {
 	return map[string]string{
 		selectors.LabelAppKubernetesInstance:  instance.Name,
