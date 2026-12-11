@@ -349,12 +349,12 @@ func (reconciler *BrokerServiceInstanceReconciler) processMonitoring() {
 }
 
 func (reconciler *BrokerServiceInstanceReconciler) processSpec() (err error) {
-	if err = reconciler.processBroker(); err != nil {
+	appPorts, err := reconciler.processBroker()
+	if err != nil {
 		return err
 	}
 
-	// Process service
-	if err := reconciler.processService(); err != nil {
+	if err := reconciler.processService(appPorts); err != nil {
 		return err
 	}
 
@@ -363,7 +363,7 @@ func (reconciler *BrokerServiceInstanceReconciler) processSpec() (err error) {
 	return nil
 }
 
-func (reconciler *BrokerServiceInstanceReconciler) processBroker() (err error) {
+func (reconciler *BrokerServiceInstanceReconciler) processBroker() (appPorts []int32, err error) {
 
 	var desired *broker.Broker
 	obj := reconciler.CloneOfDeployed(reflect.TypeOf(broker.Broker{}), reconciler.brokerCRName())
@@ -401,12 +401,12 @@ func (reconciler *BrokerServiceInstanceReconciler) processBroker() (err error) {
 
 	appPorts, validApps, err := reconciler.processAppSecrets(operandCertSecretName)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	controlPlane, err := reconciler.processControlPlaneSecret(desired, validApps, operandCertSecretName, caSecretName)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	desired.Spec.Env = controlPlaneEnv(reconciler.instance.Spec.Env, controlPlane.systemProps)
@@ -419,7 +419,7 @@ func (reconciler *BrokerServiceInstanceReconciler) processBroker() (err error) {
 
 	reconciler.TrackDesired(desired)
 
-	return nil
+	return appPorts, nil
 }
 
 func (reconciler *BrokerServiceInstanceReconciler) processAppSecrets(operandCertSecretName string) (appPorts []int32, validApps []broker.BrokerApp, err error) {
@@ -751,7 +751,7 @@ func isAppUnbinding(app *broker.BrokerApp) bool {
 	return deployedCond != nil && deployedCond.Reason == broker.DeployedConditionUnbindingReason
 }
 
-func (reconciler *BrokerServiceInstanceReconciler) processService() error {
+func (reconciler *BrokerServiceInstanceReconciler) processService(appPorts []int32) error {
 
 	var desired *corev1.Service
 
@@ -778,12 +778,16 @@ func (reconciler *BrokerServiceInstanceReconciler) processService() error {
 		selectors.LabelBrokerService: reconciler.instance.Name,
 	}
 	desired.Labels = serviceLabels(reconciler.instance)
-	desired.Spec.Ports = []corev1.ServicePort{{
-		Name:       monitoring.PortName,
-		Protocol:   "TCP",
-		Port:       monitoring.Port,
-		TargetPort: intstr.FromInt32(monitoring.Port),
-	}}
+
+	sort.Slice(appPorts, func(i, j int) bool { return appPorts[i] < appPorts[j] })
+	ports := make([]corev1.ServicePort, 0, len(appPorts))
+	for _, p := range appPorts {
+		ports = append(ports, corev1.ServicePort{
+			Name: fmt.Sprintf("tcp-%d", p), Protocol: corev1.ProtocolTCP,
+			Port: p, TargetPort: intstr.FromInt32(p),
+		})
+	}
+	desired.Spec.Ports = ports
 	reconciler.TrackDesired(desired)
 	return nil
 }

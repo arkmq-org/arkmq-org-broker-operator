@@ -44,9 +44,8 @@ import (
 	brokerproperties "github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/brokerproperties"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/resources/ingresses"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/resources/secrets"
-	svc "github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/resources/services"
+
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/utils/common"
-	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/utils/selectors"
 )
 
 var _ = Describe("broker-service address drain on removal", Label("verySlow", "bsvc"), func() {
@@ -182,11 +181,10 @@ var _ = Describe("broker-service address drain on removal", Label("verySlow", "b
 	type mqttTestEndpoint struct {
 		tlsConfig *tls.Config
 		serverURL *url.URL
-		accSvc    *corev1.Service
 		accIng    *netv1.Ingress
 	}
 
-	// helper: set up service, ingress, and TLS for MQTT access to an app's acceptor
+	// helper: set up ingress and TLS for MQTT access to an app's acceptor via the data-plane service
 	setupMqttEndpoint := func(ctx context.Context, serviceName, appName string) mqttTestEndpoint {
 		createdApp := &broker.BrokerApp{}
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: appName, Namespace: defaultNamespace}, createdApp)).Should(Succeed())
@@ -194,17 +192,11 @@ var _ = Describe("broker-service address drain on removal", Label("verySlow", "b
 		appPort := createdApp.Status.Service.AssignedPort
 		Expect(appPort).ShouldNot(BeZero())
 
-		accServiceName := appName + "-acc-drain"
-		accService := svc.NewServiceDefinitionForCR(
-			types.NamespacedName{Namespace: defaultNamespace, Name: accServiceName},
-			k8sClient, "acc-port", appPort,
-			map[string]string{selectors.LabelBrokerService: serviceName}, nil, nil)
-		Expect(k8sClient.Create(ctx, accService)).Should(Succeed())
-
-		acceptorIngressHost := accServiceName + "-" + defaultNamespace + "." + defaultTestIngressDomain
+		accIngressName := appName + "-acc-drain"
+		acceptorIngressHost := accIngressName + "-" + defaultNamespace + "." + defaultTestIngressDomain
 		accIngress := ingresses.NewIngressForCRWithSSL(nil,
-			types.NamespacedName{Namespace: defaultNamespace, Name: accServiceName},
-			nil, accServiceName, fmt.Sprintf("%d", appPort), true,
+			types.NamespacedName{Namespace: defaultNamespace, Name: accIngressName},
+			nil, serviceName, fmt.Sprintf("%d", appPort), true,
 			defaultTestIngressDomain, acceptorIngressHost, isOpenshift)
 		Expect(k8sClient.Create(ctx, accIngress)).Should(Succeed())
 
@@ -235,7 +227,6 @@ var _ = Describe("broker-service address drain on removal", Label("verySlow", "b
 				InsecureSkipVerify: true,
 			},
 			serverURL: serverURL,
-			accSvc:    accService,
 			accIng:    accIngress,
 		}
 	}
@@ -344,7 +335,6 @@ var _ = Describe("broker-service address drain on removal", Label("verySlow", "b
 	// helper: clean up MQTT endpoint resources
 	cleanupMqttEndpoint := func(ep mqttTestEndpoint) {
 		Expect(k8sClient.Delete(ctx, ep.accIng)).Should(Succeed())
-		Expect(k8sClient.Delete(ctx, ep.accSvc)).Should(Succeed())
 	}
 
 	amqpDialSASLExternal := func(g Gomega, ctx context.Context, ep mqttTestEndpoint, containerID string) *amqp.Conn {
