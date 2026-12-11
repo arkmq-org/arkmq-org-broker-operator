@@ -15,7 +15,6 @@ limitations under the License.
 package controllers
 
 import (
-	"fmt"
 	"reflect"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -105,18 +104,14 @@ var _ = Describe("service monitor unit", func() {
 		Expect(endpoint.HonorLabels).To(BeTrue())
 	})
 
-	It("verifies the wildcard covered pod name", Label(unitLabel), func() {
+	It("verifies the broker service dns name", Label(unitLabel), func() {
 		reconciler := serviceReconcilerFor()
 
 		reconciler.processMonitoring()
 
 		tlsConfig := trackedServiceMonitor(reconciler.ReconcilerLoop, monitoring.WiringName(testServiceName)).Spec.Endpoints[0].TLSConfig
 
-		// The operand cert is issued for the service name and the hdls-svc wildcard.
-		// A scrape reaches the pod by IP, so the name to verify has to be one the
-		// wildcard covers, and the bare service DNS name is not.
-		Expect(*tlsConfig.ServerName).To(Equal(common.OrdinalFQDNS(testServiceName, serviceTestNamespace, 0)))
-		Expect(*tlsConfig.ServerName).NotTo(Equal(fmt.Sprintf("my-service.svc-ns.svc.%s", common.GetClusterDomain())))
+		Expect(*tlsConfig.ServerName).To(Equal(common.BrokerFQDN(testServiceName+"-0", serviceTestNamespace)))
 	})
 
 	It("presents the prometheus identity", Label(unitLabel), func() {

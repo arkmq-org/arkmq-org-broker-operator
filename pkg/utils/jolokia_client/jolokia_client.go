@@ -38,6 +38,11 @@ import (
 	rtclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+const (
+	Port     int32 = 8778
+	PortName       = "jolokia"
+)
+
 type JkInfo struct {
 	Artemis *mgmt.Artemis
 	IP      string
@@ -83,11 +88,11 @@ func GetMinimalJolokiaAgents(cr *v1beta2.BrokerCluster, client rtclient.Client, 
 }
 
 func GetMinimalJolokiaAgentsForBroker(cr *v1beta2.Broker, client rtclient.Client, logger logr.Logger) []*JkInfo {
-	ordinalFqdn := common.OrdinalFQDNS(cr.Name, cr.Namespace, 0)
-	artemis := mgmt.GetArtemisAgentForRestricted(client, environments.ResolveBrokerNameFromEnvs(cr.Spec.Env, cr.Name), ordinalFqdn, logger)
+	brokerFqdn := common.BrokerFQDN(cr.Name, cr.Namespace)
+	artemis := mgmt.GetArtemisAgentForRestricted(client, environments.ResolveBrokerNameFromEnvs(cr.Spec.Env, cr.Name), brokerFqdn, logger)
 	return []*JkInfo{{
 		Artemis: artemis,
-		IP:      ordinalFqdn,
+		IP:      brokerFqdn,
 		Ordinal: "0",
 	}}
 }

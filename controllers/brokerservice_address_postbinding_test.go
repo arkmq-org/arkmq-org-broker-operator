@@ -65,17 +65,7 @@ var _ = Describe("broker-service address post-binding validation", Label("bsvc")
 			ctx := context.Background()
 			serviceName := NextSpecResourceName()
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
 
 			By("creating BrokerService")
 			service := broker.BrokerService{
@@ -318,7 +308,6 @@ var _ = Describe("broker-service address post-binding validation", Label("bsvc")
 			}, timeout, interval).Should(Succeed())
 			CleanupAppCerts(consumerAppName, defaultNamespace)
 			CleanupAppCerts(ownerAppName, defaultNamespace)
-			CleanupServiceCerts(serviceName, defaultNamespace)
 		})
 
 		It("Scenario 3: should detect routing type conflict after binding", func() {
@@ -330,17 +319,7 @@ var _ = Describe("broker-service address post-binding validation", Label("bsvc")
 			ctx := context.Background()
 			serviceName := NextSpecResourceName()
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
 
 			By("creating BrokerService")
 			service := broker.BrokerService{
@@ -615,7 +594,6 @@ var _ = Describe("broker-service address post-binding validation", Label("bsvc")
 			}, timeout, interval).Should(Succeed())
 			CleanupAppCerts(consumerAppName, defaultNamespace)
 			CleanupAppCerts(ownerAppName, defaultNamespace)
-			CleanupServiceCerts(serviceName, defaultNamespace)
 		})
 
 		It("Scenario 4: should detect new address clash introduced post-binding", Label("verySlow"), func() {
@@ -627,17 +605,7 @@ var _ = Describe("broker-service address post-binding validation", Label("bsvc")
 			ctx := context.Background()
 			serviceName := NextSpecResourceName()
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
 
 			By("creating BrokerService")
 			service := broker.BrokerService{
@@ -904,7 +872,6 @@ var _ = Describe("broker-service address post-binding validation", Label("bsvc")
 			}, timeout, interval).Should(Succeed())
 			CleanupAppCerts(app2Name, defaultNamespace)
 			CleanupAppCerts(app1Name, defaultNamespace)
-			CleanupServiceCerts(serviceName, defaultNamespace)
 		})
 	})
 
@@ -920,17 +887,7 @@ var _ = Describe("broker-service address post-binding validation", Label("bsvc")
 			ctx := context.Background()
 			serviceName := NextSpecResourceName()
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
 
 			By("creating BrokerService")
 			service := broker.BrokerService{
@@ -1019,7 +976,7 @@ var _ = Describe("broker-service address post-binding validation", Label("bsvc")
 				g.Expect(deployedCond.Status).Should(Equal(metav1.ConditionTrue))
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
-			serverName := common.OrdinalFQDNS(serviceName, defaultNamespace, 0)
+			serverName := common.BrokerFQDN(serviceName, defaultNamespace)
 			brokerName := environments.ResolveBrokerNameFromEnvs(nil, serviceName)
 			jolokiaAgent := artemis.GetArtemisAgentForRestricted(k8sClient, brokerName, serverName, ctrl.Log)
 
@@ -1072,7 +1029,6 @@ var _ = Describe("broker-service address post-binding validation", Label("bsvc")
 				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: serviceName, Namespace: defaultNamespace}, &broker.BrokerService{})).ToNot(BeNil())
 			}, timeout, interval).Should(Succeed())
 			CleanupAppCerts(appName, defaultNamespace)
-			CleanupServiceCerts(serviceName, defaultNamespace)
 		})
 	})
 })

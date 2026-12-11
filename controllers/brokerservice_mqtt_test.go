@@ -90,17 +90,8 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 
 			serviceName := NextSpecResourceName()
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
+			sharedOperandCertName := common.DefaultOperandCertSecretName
 
 			crd := broker.BrokerService{
 				TypeMeta: metav1.TypeMeta{
@@ -329,7 +320,7 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
 			By("scraping prometheus metrics")
-			serverName := common.OrdinalFQDNS(serviceName, defaultNamespace, 0)
+			serverName := common.BrokerFQDN(serviceName, defaultNamespace)
 
 			Eventually(func(g Gomega) {
 				bodyStr := scrapeMetrics(g, serverName, operatorClientCert)
@@ -359,7 +350,6 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 			}, existingClusterTimeout, existingClusterInterval).Should(BeTrue())
 
 			UninstallCert(appCertName, defaultNamespace)
-			UninstallCert(sharedOperandCertName, defaultNamespace)
 		})
 	})
 
@@ -383,20 +373,8 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 				Fail(fmt.Sprintf("Failed to create other namespace: %v", err))
 			}
 
-			// One server identity for the whole service: both app acceptors
-			// present this cert, so clients verify against it regardless of
-			// which port they land on.
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
+			sharedOperandCertName := common.DefaultOperandCertSecretName
 
 			crd := broker.BrokerService{
 				TypeMeta: metav1.TypeMeta{
@@ -623,7 +601,7 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 			Expect(err).Should(BeNil())
 			Eventually(func() bool { return *betaReceived }, existingClusterTimeout, existingClusterInterval).Should(BeTrue())
 
-			serverName := common.OrdinalFQDNS(serviceName, defaultNamespace, 0)
+			serverName := common.BrokerFQDN(serviceName, defaultNamespace)
 
 			// Same reason the connect retries: the owner labels only reach the
 			// metrics endpoint once the broker has reloaded its exporter config.
@@ -768,7 +746,6 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 
 			UninstallCert(appAlpha.Name+common.AppCertSecretSuffix, defaultNamespace)
 			UninstallCert(appBeta.Name+common.AppCertSecretSuffix, appBeta.Namespace)
-			UninstallCert(sharedOperandCertName, defaultNamespace)
 		})
 	})
 
