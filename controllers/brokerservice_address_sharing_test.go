@@ -62,17 +62,7 @@ var _ = Describe("broker-service address sharing scenarios", Label("bsvc"), func
 			ctx := context.Background()
 			serviceName := NextSpecResourceName()
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
 
 			By("creating BrokerService")
 			service := broker.BrokerService{
@@ -196,7 +186,6 @@ var _ = Describe("broker-service address sharing scenarios", Label("bsvc"), func
 			}, existingClusterTimeout, existingClusterInterval).Should(BeTrue())
 			CleanupAppCerts(consumerAppName, defaultNamespace)
 			CleanupAppCerts(ownerAppName, defaultNamespace)
-			CleanupServiceCerts(serviceName, defaultNamespace)
 		})
 
 		It("Scenario 5: should allow app to declare addresses without capabilities, lifecycle", func() {
@@ -208,17 +197,7 @@ var _ = Describe("broker-service address sharing scenarios", Label("bsvc"), func
 			ctx := context.Background()
 			serviceName := NextSpecResourceName()
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
 
 			By("creating BrokerService")
 			service := broker.BrokerService{
@@ -336,7 +315,6 @@ var _ = Describe("broker-service address sharing scenarios", Label("bsvc"), func
 			}, existingClusterTimeout, existingClusterInterval).Should(BeTrue())
 			CleanupAppCerts(consumerAppName, defaultNamespace)
 			CleanupAppCerts(registryAppName, defaultNamespace)
-			CleanupServiceCerts(serviceName, defaultNamespace)
 		})
 
 	})
@@ -352,17 +330,7 @@ var _ = Describe("broker-service address sharing scenarios", Label("bsvc"), func
 			ctx := context.Background()
 			serviceName := NextSpecResourceName()
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
 
 			By("creating BrokerService")
 			service := broker.BrokerService{
@@ -510,7 +478,6 @@ var _ = Describe("broker-service address sharing scenarios", Label("bsvc"), func
 			}, existingClusterTimeout, existingClusterInterval).Should(BeTrue())
 			CleanupAppCerts(app2Name, defaultNamespace)
 			CleanupAppCerts(app1Name, defaultNamespace)
-			CleanupServiceCerts(serviceName, defaultNamespace)
 		})
 	})
 
@@ -536,17 +503,7 @@ var _ = Describe("broker-service address sharing scenarios", Label("bsvc"), func
 				Fail(fmt.Sprintf("Failed to create other namespace: %v", err))
 			}
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
 
 			By("creating BrokerService with CEL allowing both namespaces")
 			service := broker.BrokerService{
@@ -691,7 +648,6 @@ var _ = Describe("broker-service address sharing scenarios", Label("bsvc"), func
 			UninstallCert(consumerCertName, otherNamespace)
 			UninstallCert(ownerAppName+common.AppCertSecretSuffix, defaultNamespace)
 			UninstallCert(ownerCertName, defaultNamespace)
-			CleanupServiceCerts(serviceName, defaultNamespace)
 		})
 	})
 
@@ -706,17 +662,7 @@ var _ = Describe("broker-service address sharing scenarios", Label("bsvc"), func
 			ctx := context.Background()
 			serviceName := NextSpecResourceName()
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
 
 			By("creating BrokerService")
 			service := broker.BrokerService{
@@ -838,7 +784,6 @@ var _ = Describe("broker-service address sharing scenarios", Label("bsvc"), func
 			}, existingClusterTimeout, existingClusterInterval).Should(BeTrue())
 			CleanupAppCerts(consumerAppName, defaultNamespace)
 			CleanupAppCerts(ownerAppName, defaultNamespace)
-			CleanupServiceCerts(serviceName, defaultNamespace)
 		})
 
 		It("should reject address clashes between shared and between private and shared addresses", func() {
@@ -850,17 +795,7 @@ var _ = Describe("broker-service address sharing scenarios", Label("bsvc"), func
 			ctx := context.Background()
 			serviceName := NextSpecResourceName()
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
 
 			By("creating BrokerService")
 			service := broker.BrokerService{
@@ -1062,7 +997,6 @@ var _ = Describe("broker-service address sharing scenarios", Label("bsvc"), func
 			CleanupAppCerts(sharedClashAppName, defaultNamespace)
 			CleanupAppCerts(clashAppName, defaultNamespace)
 			CleanupAppCerts(app1Name, defaultNamespace)
-			CleanupServiceCerts(serviceName, defaultNamespace)
 		})
 	})
 })

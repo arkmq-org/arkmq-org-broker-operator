@@ -98,7 +98,7 @@ var _ = Describe("brokerservice deployed gating", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		brokerCR := &v1beta2.Broker{}
-		err = cl.Get(context.TODO(), req.NamespacedName, brokerCR)
+		err = cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(req.Name), Namespace: req.Namespace}, brokerCR)
 		Expect(err).NotTo(HaveOccurred())
 
 		meta.SetStatusCondition(&brokerCR.Status.Conditions, metav1.Condition{
@@ -111,7 +111,7 @@ var _ = Describe("brokerservice deployed gating", func() {
 
 		ss := &appsv1.StatefulSet{
 			ObjectMeta: metav1.ObjectMeta{
-				Name:      svcName + "-ss",
+				Name:      BrokerCRName(svcName),
 				Namespace: ns,
 			},
 			Spec: appsv1.StatefulSetSpec{

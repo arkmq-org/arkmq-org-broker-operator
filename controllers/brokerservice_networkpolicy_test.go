@@ -55,22 +55,7 @@ var _ = Describe("BrokerService NetworkPolicy for child broker", Label("network-
 		ctx := context.Background()
 		serviceName := NextSpecResourceName()
 
-		sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-		By("installing broker cert")
-		InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-			candidate.Spec.SecretName = sharedOperandCertName
-			candidate.Spec.CommonName = serviceName
-			candidate.Spec.DNSNames = []string{
-				serviceName,
-				fmt.Sprintf("%s.%s", serviceName, defaultNamespace),
-				fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()),
-				common.ClusterDNSWildCard(serviceName, defaultNamespace),
-			}
-			candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-				Name: caIssuer.Name,
-				Kind: "ClusterIssuer",
-			}
-		})
+		EnsureSharedOperandPKI(defaultNamespace)
 
 		By("deploying a BrokerService")
 		svc := brokerv1beta2.BrokerService{
@@ -96,7 +81,7 @@ var _ = Describe("BrokerService NetworkPolicy for child broker", Label("network-
 
 		By("verifying the NetworkPolicy exists with only restricted ports before any app is bound")
 		netpolKey := types.NamespacedName{
-			Name:      serviceName + "-netpol",
+			Name:      BrokerCRName(serviceName) + "-netpol",
 			Namespace: defaultNamespace,
 		}
 		netpolObject := netv1.NetworkPolicy{}

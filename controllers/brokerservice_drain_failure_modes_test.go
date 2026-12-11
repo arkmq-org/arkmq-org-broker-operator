@@ -69,21 +69,7 @@ var _ = Describe("broker-service drain failure modes", Label("verySlow", "failur
 
 	// helper: create a BrokerService with certs and wait for it to exist
 	setupService := func(ctx context.Context, serviceName string, selectorLabels map[string]string) broker.BrokerService {
-		sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-		InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-			candidate.Spec.SecretName = sharedOperandCertName
-			candidate.Spec.CommonName = serviceName
-			candidate.Spec.DNSNames = []string{
-				serviceName,
-				fmt.Sprintf("%s.%s", serviceName, defaultNamespace),
-				fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()),
-				common.ClusterDNSWildCard(serviceName, defaultNamespace),
-			}
-			candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-				Name: caIssuer.Name,
-				Kind: "ClusterIssuer",
-			}
-		})
+		EnsureSharedOperandPKI(defaultNamespace)
 
 		service := broker.BrokerService{
 			TypeMeta: metav1.TypeMeta{
@@ -206,7 +192,7 @@ var _ = Describe("broker-service drain failure modes", Label("verySlow", "failur
 			defaultTestIngressDomain, acceptorIngressHost, isOpenshift)
 		Expect(k8sClient.Create(ctx, accIngress)).Should(Succeed())
 
-		operandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
+		operandCertName := common.DefaultOperandCertSecretName
 		operandSecret, err := secrets.RetriveSecret(
 			types.NamespacedName{Namespace: defaultNamespace, Name: operandCertName},
 			make(map[string]string), k8sClient)
@@ -458,7 +444,6 @@ var _ = Describe("broker-service drain failure modes", Label("verySlow", "failur
 		serviceName := NextSpecResourceName()
 		labels := map[string]string{"test": "fm-f1"}
 		appName := NextSpecResourceName()
-		DeferCleanup(CleanupServiceCerts, serviceName, defaultNamespace)
 		DeferCleanup(CleanupAppCerts, appName, defaultNamespace)
 		service := setupService(ctx, serviceName, labels)
 		DeferCleanup(GracefulRemove, ctx, &service)
@@ -625,7 +610,6 @@ var _ = Describe("broker-service drain failure modes", Label("verySlow", "failur
 		labels := map[string]string{"test": "fm-f2b"}
 		tenantName := NextSpecResourceName()
 		controlName := NextSpecResourceName()
-		DeferCleanup(CleanupServiceCerts, serviceName, defaultNamespace)
 		DeferCleanup(CleanupAppCerts, tenantName, defaultNamespace)
 		DeferCleanup(CleanupAppCerts, controlName, defaultNamespace)
 		service := setupService(ctx, serviceName, labels)
@@ -684,7 +668,6 @@ var _ = Describe("broker-service drain failure modes", Label("verySlow", "failur
 		serviceName := NextSpecResourceName()
 		labels := map[string]string{"test": "fm-f3b"}
 		appName := NextSpecResourceName()
-		DeferCleanup(CleanupServiceCerts, serviceName, defaultNamespace)
 		DeferCleanup(CleanupAppCerts, appName, defaultNamespace)
 		service := setupService(ctx, serviceName, labels)
 		DeferCleanup(GracefulRemove, ctx, &service)
@@ -750,7 +733,6 @@ var _ = Describe("broker-service drain failure modes", Label("verySlow", "failur
 		serviceName := NextSpecResourceName()
 		labels := map[string]string{"test": "fm-f3c"}
 		appName := NextSpecResourceName()
-		DeferCleanup(CleanupServiceCerts, serviceName, defaultNamespace)
 		DeferCleanup(CleanupAppCerts, appName, defaultNamespace)
 		service := setupService(ctx, serviceName, labels)
 		DeferCleanup(GracefulRemove, ctx, &service)
@@ -917,7 +899,6 @@ var _ = Describe("broker-service drain failure modes", Label("verySlow", "failur
 		serviceName := NextSpecResourceName()
 		labels := map[string]string{"test": "fm-f4"}
 		appName := NextSpecResourceName()
-		DeferCleanup(CleanupServiceCerts, serviceName, defaultNamespace)
 		DeferCleanup(CleanupAppCerts, appName, defaultNamespace)
 		service := setupService(ctx, serviceName, labels)
 		DeferCleanup(GracefulRemove, ctx, &service)
@@ -975,7 +956,6 @@ var _ = Describe("broker-service drain failure modes", Label("verySlow", "failur
 		serviceName := NextSpecResourceName()
 		labels := map[string]string{"test": "fm-f5"}
 		appName := NextSpecResourceName()
-		DeferCleanup(CleanupServiceCerts, serviceName, defaultNamespace)
 		DeferCleanup(CleanupAppCerts, appName, defaultNamespace)
 		service := setupService(ctx, serviceName, labels)
 		DeferCleanup(ForceRemove, ctx, &service)
@@ -1033,7 +1013,6 @@ var _ = Describe("broker-service drain failure modes", Label("verySlow", "failur
 		labels := map[string]string{"test": "fm-f6"}
 		ownerName := NextSpecResourceName()
 		sinkName := NextSpecResourceName()
-		DeferCleanup(CleanupServiceCerts, serviceName, defaultNamespace)
 		DeferCleanup(CleanupAppCerts, ownerName, defaultNamespace)
 		DeferCleanup(CleanupAppCerts, sinkName, defaultNamespace)
 
@@ -1136,7 +1115,6 @@ var _ = Describe("broker-service drain failure modes", Label("verySlow", "failur
 		labels := map[string]string{"test": "fm-f7"}
 		ownerName := NextSpecResourceName()
 		consumerName := NextSpecResourceName()
-		DeferCleanup(CleanupServiceCerts, serviceName, defaultNamespace)
 		DeferCleanup(CleanupAppCerts, ownerName, defaultNamespace)
 		DeferCleanup(CleanupAppCerts, consumerName, defaultNamespace)
 
@@ -1213,7 +1191,6 @@ var _ = Describe("broker-service drain failure modes", Label("verySlow", "failur
 		labels := map[string]string{"test": "fm-f8"}
 		app1Name := NextSpecResourceName()
 		app2Name := NextSpecResourceName()
-		DeferCleanup(CleanupServiceCerts, serviceName, defaultNamespace)
 		DeferCleanup(CleanupAppCerts, app1Name, defaultNamespace)
 		DeferCleanup(CleanupAppCerts, app2Name, defaultNamespace)
 
@@ -1345,22 +1322,7 @@ var _ = Describe("broker-service drain failure modes", Label("verySlow", "failur
 		}
 
 		By("installing certs")
-		sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-		InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-			candidate.Spec.SecretName = sharedOperandCertName
-			candidate.Spec.CommonName = serviceName
-			candidate.Spec.DNSNames = []string{
-				serviceName,
-				fmt.Sprintf("%s.%s", serviceName, defaultNamespace),
-				fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()),
-				common.ClusterDNSWildCard(serviceName, defaultNamespace),
-			}
-			candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-				Name: caIssuer.Name,
-				Kind: "ClusterIssuer",
-			}
-		})
-		DeferCleanup(CleanupServiceCerts, serviceName, defaultNamespace)
+		EnsureSharedOperandPKI(defaultNamespace)
 
 		By("creating cross-namespace service")
 		service := broker.BrokerService{

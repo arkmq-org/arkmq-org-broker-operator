@@ -62,17 +62,7 @@ var _ = Describe("broker-service status conditions", Label("bsvc"), func() {
 			ctx := context.Background()
 			serviceName := NextSpecResourceName()
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
 
 			By("creating BrokerService")
 			crd := broker.BrokerService{
@@ -138,7 +128,6 @@ var _ = Describe("broker-service status conditions", Label("bsvc"), func() {
 				return errors.IsNotFound(k8sClient.Get(ctx, serviceKey, &broker.BrokerService{}))
 			}, existingClusterTimeout, existingClusterInterval).Should(BeTrue())
 
-			UninstallCert(sharedOperandCertName, defaultNamespace)
 		})
 
 		It("should track AppsProvisioned condition correctly", func() {
@@ -150,17 +139,7 @@ var _ = Describe("broker-service status conditions", Label("bsvc"), func() {
 			ctx := context.Background()
 			serviceName := NextSpecResourceName()
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
 
 			By("creating BrokerService")
 			crd := broker.BrokerService{
@@ -283,7 +262,6 @@ var _ = Describe("broker-service status conditions", Label("bsvc"), func() {
 			}, existingClusterTimeout, existingClusterInterval).Should(BeTrue())
 
 			UninstallCert(appCertName, defaultNamespace)
-			UninstallCert(sharedOperandCertName, defaultNamespace)
 		})
 	})
 
@@ -298,17 +276,7 @@ var _ = Describe("broker-service status conditions", Label("bsvc"), func() {
 			ctx := context.Background()
 			serviceName := NextSpecResourceName()
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
 
 			By("creating BrokerService")
 			crd := broker.BrokerService{
@@ -389,7 +357,7 @@ var _ = Describe("broker-service status conditions", Label("bsvc"), func() {
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
 			By("capturing initial config resource version")
-			brokerKey := types.NamespacedName{Name: serviceName, Namespace: defaultNamespace}
+			brokerKey := types.NamespacedName{Name: BrokerCRName(serviceName), Namespace: defaultNamespace}
 			brokerCrd := &broker.Broker{}
 			var initialConfigRV string
 			Eventually(func(g Gomega) {
@@ -459,7 +427,6 @@ var _ = Describe("broker-service status conditions", Label("bsvc"), func() {
 			}, existingClusterTimeout, existingClusterInterval).Should(BeTrue())
 
 			UninstallCert(appCertName, defaultNamespace)
-			UninstallCert(sharedOperandCertName, defaultNamespace)
 		})
 	})
 })

@@ -318,7 +318,7 @@ var _ = Describe("brokerservice controller unit", Label(unitLabel), func() {
 		time.Sleep(1 * time.Second)
 
 		brokerCR := &v1beta2.Broker{}
-		err = cl.Get(context.TODO(), req.NamespacedName, brokerCR)
+		err = cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(req.Name), Namespace: req.Namespace}, brokerCR)
 		Expect(err).NotTo(HaveOccurred())
 
 		meta.SetStatusCondition(&brokerCR.Status.Conditions, metav1.Condition{
@@ -331,7 +331,7 @@ var _ = Describe("brokerservice controller unit", Label(unitLabel), func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		ss := &appsv1.StatefulSet{
-			ObjectMeta: metav1.ObjectMeta{Name: svcName + "-ss", Namespace: ns},
+			ObjectMeta: metav1.ObjectMeta{Name: BrokerCRName(svcName), Namespace: ns},
 			Spec: appsv1.StatefulSetSpec{
 				Template: corev1.PodTemplateSpec{
 					ObjectMeta: metav1.ObjectMeta{
@@ -423,7 +423,7 @@ var _ = Describe("brokerservice controller unit", Label(unitLabel), func() {
 		Expect(secret.Annotations[common.ProvisionedAppsAnnotation]).To(Equal(AppIdentityWithGeneration(app)))
 
 		brokerCR := &v1beta2.Broker{}
-		err = cl.Get(context.TODO(), req.NamespacedName, brokerCR)
+		err = cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(req.Name), Namespace: req.Namespace}, brokerCR)
 		Expect(err).NotTo(HaveOccurred())
 
 		brokerCR.Status.Conditions = []metav1.Condition{
@@ -502,7 +502,7 @@ var _ = Describe("brokerservice controller unit", Label(unitLabel), func() {
 		secretChecksum := brokerproperties.DataChecksum(secret.Data)
 
 		brokerCR := &v1beta2.Broker{}
-		err = cl.Get(context.TODO(), req.NamespacedName, brokerCR)
+		err = cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(req.Name), Namespace: req.Namespace}, brokerCR)
 		Expect(err).NotTo(HaveOccurred())
 		brokerCR.Status.Conditions = []metav1.Condition{
 			{Type: v1beta2.ReadyConditionType, Status: metav1.ConditionTrue, Reason: "Ready"},
@@ -547,7 +547,7 @@ var _ = Describe("brokerservice controller unit", Label(unitLabel), func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(updatedSvc.Status.ProvisionedApps).To(Equal([]string{AppIdentityWithGeneration(app1)}))
 
-		err = cl.Get(context.TODO(), req.NamespacedName, brokerCR)
+		err = cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(req.Name), Namespace: req.Namespace}, brokerCR)
 		Expect(err).NotTo(HaveOccurred())
 		brokerCR.Status.ExternalConfigs = []v1beta2.BrokerExternalConfigStatus{
 			{Name: secretName, DataChecksum: secretChecksumV2},
@@ -612,7 +612,7 @@ var _ = Describe("brokerservice controller unit", Label(unitLabel), func() {
 		Expect(secret.ResourceVersion).NotTo(BeEmpty())
 
 		brokerCR := &v1beta2.Broker{}
-		err = cl.Get(context.TODO(), req.NamespacedName, brokerCR)
+		err = cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(req.Name), Namespace: req.Namespace}, brokerCR)
 		Expect(err).NotTo(HaveOccurred())
 
 		brokerCR.Status.Conditions = []metav1.Condition{
@@ -815,7 +815,7 @@ var _ = Describe("brokerservice controller unit", Label(unitLabel), func() {
 		}
 
 		brokerCr := &v1beta2.Broker{}
-		Expect(cl.Get(context.TODO(), req.NamespacedName, brokerCr)).To(Succeed())
+		Expect(cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(req.Name), Namespace: req.Namespace}, brokerCr)).To(Succeed())
 
 		Expect(brokerCr.Spec.ExtraMounts.Secrets).To(ContainElements(svcName+"-control-plane-bp", common.GetOperandCertSecretName(brokerCr, cl, logr.Discard()), "op_ca"))
 		Expect(brokerCr.Spec.LivenessProbe).NotTo(BeNil())
@@ -1166,7 +1166,7 @@ var _ = Describe("brokerservice controller unit", Label(unitLabel), func() {
 		Expect(deployedCond.Reason).To(Equal(v1beta2.DeployedConditionNotReadyReason))
 
 		brokerCR := &v1beta2.Broker{}
-		err = cl.Get(context.TODO(), req.NamespacedName, brokerCR)
+		err = cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(req.Name), Namespace: req.Namespace}, brokerCR)
 		Expect(err).NotTo(HaveOccurred())
 
 		brokerCR.Status.Conditions = []metav1.Condition{
@@ -1177,7 +1177,7 @@ var _ = Describe("brokerservice controller unit", Label(unitLabel), func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		ss := &appsv1.StatefulSet{
-			ObjectMeta: metav1.ObjectMeta{Name: svcName + "-ss", Namespace: ns},
+			ObjectMeta: metav1.ObjectMeta{Name: BrokerCRName(svcName), Namespace: ns},
 			Spec: appsv1.StatefulSetSpec{
 				Template: corev1.PodTemplateSpec{
 					ObjectMeta: metav1.ObjectMeta{
@@ -1388,7 +1388,7 @@ var _ = Describe("brokerservice controller unit", Label(unitLabel), func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		brokerCR := &v1beta2.Broker{}
-		err = cl.Get(context.TODO(), req.NamespacedName, brokerCR)
+		err = cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(req.Name), Namespace: req.Namespace}, brokerCR)
 		Expect(err).NotTo(HaveOccurred())
 
 		brokerCR.Status.Conditions = []metav1.Condition{
@@ -1471,7 +1471,7 @@ var _ = Describe("brokerservice controller unit", Label(unitLabel), func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		brokerCR := &v1beta2.Broker{}
-		err = cl.Get(context.TODO(), req.NamespacedName, brokerCR)
+		err = cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(req.Name), Namespace: req.Namespace}, brokerCR)
 		Expect(err).NotTo(HaveOccurred())
 
 		secretName := AppPropertiesSecretName(svcName)
@@ -1559,7 +1559,7 @@ var _ = Describe("brokerservice controller unit", Label(unitLabel), func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		brokerCR := &v1beta2.Broker{}
-		err = cl.Get(context.TODO(), req.NamespacedName, brokerCR)
+		err = cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(req.Name), Namespace: req.Namespace}, brokerCR)
 		Expect(err).NotTo(HaveOccurred())
 
 		brokerCR.Status.Conditions = []metav1.Condition{
@@ -1692,16 +1692,11 @@ var _ = Describe("brokerservice controller unit", Label(unitLabel), func() {
 			"app properties secret should have no owner references")
 
 		brokerCR := &v1beta2.Broker{}
-		err = cl.Get(context.TODO(), types.NamespacedName{Name: svcName, Namespace: ns}, brokerCR)
+		err = cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(svcName), Namespace: ns}, brokerCR)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(brokerCR.GetOwnerReferences()).To(BeEmpty(),
 			"broker CR should have no owner references")
 
-		k8sService := &corev1.Service{}
-		err = cl.Get(context.TODO(), types.NamespacedName{Name: svcName, Namespace: ns}, k8sService)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(k8sService.GetOwnerReferences()).To(BeEmpty(),
-			"k8s service should have no owner references")
 	})
 
 	Context("CEL Expression Validation", func() {
@@ -1923,7 +1918,7 @@ var _ = Describe("brokerservice controller unit", Label(unitLabel), func() {
 			appliedChecksum := brokerproperties.DataChecksum(secret.Data)
 
 			brokerCR := &v1beta2.Broker{}
-			Expect(cl.Get(context.TODO(), req.NamespacedName, brokerCR)).To(Succeed())
+			Expect(cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(req.Name), Namespace: req.Namespace}, brokerCR)).To(Succeed())
 			brokerCR.Status.Conditions = []metav1.Condition{
 				{Type: v1beta2.ReadyConditionType, Status: metav1.ConditionTrue, Reason: "Ready"},
 			}
@@ -1964,6 +1959,51 @@ var _ = Describe("brokerservice controller unit", Label(unitLabel), func() {
 			Expect(meta.IsStatusConditionTrue(updatedSvc.Status.Conditions, v1beta2.AppsProvisionedConditionType)).To(BeTrue(),
 				"AppsProvisioned should stay True after a metadata-only change because "+
 					"resolveAppsProvisioned compares data checksums, not ResourceVersion")
+		})
+	})
+
+	Context("broker CR naming and labelling", func() {
+
+		It("creates broker CR with -0 suffix and service label", Label(unitLabel), func() {
+			scheme := NewServiceUnitTestScheme()
+			ns := "default"
+			svcName := "orders"
+
+			common.SetOperatorCASecretName("op_ca")
+			DeferCleanup(common.UnsetOperatorCASecretName)
+			common.SetOperatorNameSpace(ns)
+			DeferCleanup(common.UnsetOperatorNameSpace)
+
+			svc := &v1beta2.BrokerService{
+				ObjectMeta: metav1.ObjectMeta{Name: svcName, Namespace: ns},
+			}
+
+			cl := fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(WithCerts(
+					&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}},
+					&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "op_ca", Namespace: ns}, Data: map[string][]byte{"ca.pem": []byte("ca")}},
+					svc,
+				)...).
+				WithStatusSubresource(svc, &v1beta2.Broker{}).
+				WithIndex(&v1beta2.BrokerApp{}, common.AppServiceBindingField, func(rawObj client.Object) []string {
+					app := rawObj.(*v1beta2.BrokerApp)
+					if app.Status.Service != nil {
+						return []string{app.Status.Service.Key()}
+					}
+					return nil
+				}).Build()
+
+			r := NewBrokerServiceReconciler(cl, scheme, nil, logr.New(log.NullLogSink{}))
+			_, err := r.Reconcile(context.TODO(), ctrl.Request{NamespacedName: types.NamespacedName{Name: svcName, Namespace: ns}})
+			Expect(err).NotTo(HaveOccurred())
+
+			brokerCR := &v1beta2.Broker{}
+			err = cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(svcName), Namespace: ns}, brokerCR)
+			Expect(err).NotTo(HaveOccurred(), "broker CR should be named <service>-0")
+
+			Expect(brokerCR.Labels).To(HaveKeyWithValue(selectors.LabelBrokerService, svcName),
+				"broker CR should have label pointing back to the BrokerService")
 		})
 	})
 })

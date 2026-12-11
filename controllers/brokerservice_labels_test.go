@@ -88,7 +88,7 @@ var _ = Describe("brokerservice pod labels", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		broker := &v1beta2.Broker{}
-		err = cl.Get(context.TODO(), types.NamespacedName{Name: svcName, Namespace: ns}, broker)
+		err = cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(svcName), Namespace: ns}, broker)
 		Expect(err).NotTo(HaveOccurred())
 
 		labels := broker.Spec.Labels
@@ -179,7 +179,7 @@ var _ = Describe("brokerservice pod labels", func() {
 
 		ss := &appsv1.StatefulSet{
 			ObjectMeta: metav1.ObjectMeta{
-				Name:      svcName + "-ss",
+				Name:      BrokerCRName(svcName),
 				Namespace: ns,
 			},
 			Spec: appsv1.StatefulSetSpec{
@@ -196,7 +196,7 @@ var _ = Describe("brokerservice pod labels", func() {
 		Expect(cl.Create(context.TODO(), ss)).NotTo(HaveOccurred())
 
 		broker := &v1beta2.Broker{}
-		err = cl.Get(context.TODO(), types.NamespacedName{Name: svcName, Namespace: ns}, broker)
+		err = cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(svcName), Namespace: ns}, broker)
 		Expect(err).NotTo(HaveOccurred())
 		meta.SetStatusCondition(&broker.Status.Conditions, metav1.Condition{
 			Type:   v1beta2.DeployedConditionType,
@@ -285,7 +285,7 @@ var _ = Describe("brokerservice pod labels", func() {
 
 		ss := &appsv1.StatefulSet{
 			ObjectMeta: metav1.ObjectMeta{
-				Name:      svcName + "-ss",
+				Name:      BrokerCRName(svcName),
 				Namespace: ns,
 			},
 			Spec: appsv1.StatefulSetSpec{
@@ -303,7 +303,7 @@ var _ = Describe("brokerservice pod labels", func() {
 		Expect(cl.Create(context.TODO(), ss)).NotTo(HaveOccurred())
 
 		broker := &v1beta2.Broker{}
-		err = cl.Get(context.TODO(), types.NamespacedName{Name: svcName, Namespace: ns}, broker)
+		err = cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(svcName), Namespace: ns}, broker)
 		Expect(err).NotTo(HaveOccurred())
 		meta.SetStatusCondition(&broker.Status.Conditions, metav1.Condition{
 			Type:   v1beta2.DeployedConditionType,

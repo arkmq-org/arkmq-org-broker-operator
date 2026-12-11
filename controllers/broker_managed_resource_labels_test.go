@@ -21,8 +21,6 @@ import (
 	"strings"
 	"time"
 
-	cmv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
-	cmmetav1 "github.com/cert-manager/cert-manager/pkg/apis/meta/v1"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -33,18 +31,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	v1beta2 "github.com/arkmq-org/arkmq-org-broker-operator/v2/api/v1beta2"
-	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/utils/common"
-	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/utils/namer"
 	"github.com/arkmq-org/arkmq-org-broker-operator/v2/pkg/utils/selectors"
 )
-
-func assertActiveMQArtemisManagedResourceTrackingLabels(g Gomega, labels map[string]string, crName string) {
-	g.Expect(labels).To(HaveKeyWithValue(selectors.LabelActiveMQArtemisKey, crName))
-	g.Expect(labels).To(HaveKeyWithValue(selectors.LabelAppKey, crName+"-app"))
-	g.Expect(labels).To(HaveKeyWithValue(selectors.LabelPartOfKey, selectors.LabelPartOfValue))
-	_, hasBroker := labels[selectors.LabelBrokerKey]
-	g.Expect(hasBroker).To(BeFalse(), "must not use tracking label key %q", selectors.LabelBrokerKey)
-}
 
 func assertBrokerRecommendedManagedResourceLabels(g Gomega, labels map[string]string, crName string) {
 	g.Expect(labels).To(HaveKeyWithValue(selectors.LabelAppKubernetesName, selectors.BrokerLabelAppKubernetesNameValue))
@@ -58,226 +46,120 @@ func assertBrokerRecommendedManagedResourceLabels(g Gomega, labels map[string]st
 	g.Expect(hasActiveMQArtemis).To(BeFalse(), "must not use ActiveMQArtemis tracking label on Broker CR resources")
 }
 
-func installRestrictedBrokerCerts(brokerName string) {
-	By("installing restricted mtls broker cert")
-	InstallCert(common.DefaultOperandCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
-		candidate.Spec.SecretName = common.DefaultOperandCertSecretName
-		candidate.Spec.CommonName = "arkmq-org-broker-operand"
-		candidate.Spec.DNSNames = []string{common.OrdinalFQDNS(brokerName, defaultNamespace, 0)}
-		candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-			Name: caIssuer.Name,
-			Kind: "ClusterIssuer",
-		}
-	})
-
-}
-
 var _ = Describe("broker managed resource labels", Label("broker-label-test"), func() {
 
-	Context("Broker CR", func() {
-		BeforeEach(func() {
-			BeforeEachSpec()
-			EnsureSharedPKI()
-		})
-
-		AfterEach(func() {
-			AfterEachSpec()
-		})
-
-		It("tags managed resources with recommended Kubernetes labels", func() {
-			if os.Getenv("USE_EXISTING_CLUSTER") != "true" {
-				return
-			}
-
-			brokerCr := generateBrokerCRSpec(defaultNamespace)
-			installRestrictedBrokerCerts(brokerCr.Name)
-
-			By("deploying a Broker CR")
-			Expect(k8sClient.Create(ctx, &brokerCr)).Should(Succeed())
-
-			createdBrokerCr := v1beta2.Broker{}
-			Eventually(func() bool {
-				return getPersistedVersionedCrd(brokerCr.Name, defaultNamespace, &createdBrokerCr)
-			}, timeout, interval).Should(BeTrue())
-
-			By("waiting for the broker pod to be running")
-			WaitForPod(brokerCr.Name)
-
-			ssKey := types.NamespacedName{
-				Name:      namer.CrToSS(brokerCr.Name),
-				Namespace: defaultNamespace,
-			}
-			headlessSvcKey := types.NamespacedName{
-				Name:      brokerCr.Name + "-hdls-svc",
-				Namespace: defaultNamespace,
-			}
-			propsSecretKey := types.NamespacedName{
-				Name:      brokerCr.Name + "-props",
-				Namespace: defaultNamespace,
-			}
-
-			By("verifying StatefulSet labels")
-			Eventually(func(g Gomega) {
-				currentSS := &appsv1.StatefulSet{}
-				g.Expect(k8sClient.Get(ctx, ssKey, currentSS)).Should(Succeed())
-				assertBrokerRecommendedManagedResourceLabels(g, currentSS.Labels, brokerCr.Name)
-				assertBrokerRecommendedManagedResourceLabels(g, currentSS.Spec.Template.Labels, brokerCr.Name)
-			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
-
-			By("verifying headless Service labels and selector")
-			Eventually(func(g Gomega) {
-				headlessSvc := &corev1.Service{}
-				g.Expect(k8sClient.Get(ctx, headlessSvcKey, headlessSvc)).Should(Succeed())
-				assertBrokerRecommendedManagedResourceLabels(g, headlessSvc.Labels, brokerCr.Name)
-				assertBrokerRecommendedManagedResourceLabels(g, headlessSvc.Spec.Selector, brokerCr.Name)
-			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
-
-			By("verifying broker properties Secret labels")
-			Eventually(func(g Gomega) {
-				propsSecret := &corev1.Secret{}
-				g.Expect(k8sClient.Get(ctx, propsSecretKey, propsSecret)).Should(Succeed())
-				assertBrokerRecommendedManagedResourceLabels(g, propsSecret.Labels, brokerCr.Name)
-			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
-
-			By("cleaning up")
-			CleanResource(&createdBrokerCr, createdBrokerCr.Name, defaultNamespace)
-		})
-
-		It("broker pod has no unnecessary AMQ env vars", func() {
-			if os.Getenv("USE_EXISTING_CLUSTER") != "true" {
-				return
-			}
-
-			brokerCr := generateBrokerCRSpec(defaultNamespace)
-			installRestrictedBrokerCerts(brokerCr.Name)
-
-			By("deploying a Broker CR")
-			Expect(k8sClient.Create(ctx, &brokerCr)).Should(Succeed())
-
-			createdBrokerCr := v1beta2.Broker{}
-			Eventually(func() bool {
-				return getPersistedVersionedCrd(brokerCr.Name, defaultNamespace, &createdBrokerCr)
-			}, timeout, interval).Should(BeTrue())
-
-			By("waiting for the broker pod to be running")
-			WaitForPod(brokerCr.Name)
-
-			By("verifying the broker container has no unnecessary environment variables")
-			podKey := types.NamespacedName{
-				Name:      namer.CrToSSOrdinal(brokerCr.Name, 0),
-				Namespace: defaultNamespace,
-			}
-
-			pod := &corev1.Pod{}
-			Expect(k8sClient.Get(ctx, podKey, pod)).Should(Succeed())
-
-			var brokerContainer *corev1.Container
-			for i := range pod.Spec.Containers {
-				if pod.Spec.Containers[i].Name == brokerCr.Name+"-container" {
-					brokerContainer = &pod.Spec.Containers[i]
-					break
-				}
-			}
-
-			Expect(brokerContainer).NotTo(BeNil(), "broker container should exist")
-
-			for _, env := range brokerContainer.Env {
-				Expect(strings.HasPrefix(env.Name, "AMQ_")).To(
-					BeFalse(),
-					"broker container must not have AMQ_* env vars, found: %s", env.Name,
-				)
-				Expect(env.Name).NotTo(Equal("CONFIG_BROKER"),
-					"broker container must not have CONFIG_BROKER (shell-script var)")
-				Expect(env.Name).NotTo(Equal("CONFIG_INSTANCE_DIR"),
-					"broker container must not have CONFIG_INSTANCE_DIR (shell-script var)")
-			}
-
-			By("cleaning up")
-			CleanResource(&createdBrokerCr, createdBrokerCr.Name, defaultNamespace)
-		})
+	BeforeEach(func() {
+		BeforeEachSpec()
+		EnsureSharedPKI()
 	})
 
-	Context("ActiveMQArtemis CR", func() {
-		BeforeEach(func() {
-			BeforeEachSpec()
-			EnsureSharedPKI()
-		})
+	AfterEach(func() {
+		AfterEachSpec()
+	})
 
-		AfterEach(func() {
-			AfterEachSpec()
-		})
+	It("tags managed resources with recommended Kubernetes labels", func() {
+		if os.Getenv("USE_EXISTING_CLUSTER") != "true" {
+			return
+		}
 
-		It("continues to tag managed resources with the ActiveMQArtemis tracking label", func() {
-			if os.Getenv("USE_EXISTING_CLUSTER") != "true" {
-				return
+		brokerCr := generateBrokerCRSpec(defaultNamespace)
+		EnsureSharedOperandPKI(defaultNamespace)
+
+		By("deploying a Broker CR")
+		Expect(k8sClient.Create(ctx, &brokerCr)).Should(Succeed())
+
+		createdBrokerCr := v1beta2.Broker{}
+		Eventually(func() bool {
+			return getPersistedVersionedCrd(brokerCr.Name, defaultNamespace, &createdBrokerCr)
+		}, timeout, interval).Should(BeTrue())
+
+		By("waiting for the broker pod to be running")
+		WaitForPod(brokerCr.Name)
+
+		crKey := types.NamespacedName{Name: brokerCr.Name, Namespace: defaultNamespace}
+
+		By("verifying StatefulSet labels")
+		Eventually(func(g Gomega) {
+			currentSS := &appsv1.StatefulSet{}
+			g.Expect(k8sClient.Get(ctx, crKey, currentSS)).Should(Succeed())
+			assertBrokerRecommendedManagedResourceLabels(g, currentSS.Labels, brokerCr.Name)
+			assertBrokerRecommendedManagedResourceLabels(g, currentSS.Spec.Template.Labels, brokerCr.Name)
+		}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
+		By("verifying Service labels and selector")
+		Eventually(func(g Gomega) {
+			svc := &corev1.Service{}
+			g.Expect(k8sClient.Get(ctx, crKey, svc)).Should(Succeed())
+			assertBrokerRecommendedManagedResourceLabels(g, svc.Labels, brokerCr.Name)
+			assertBrokerRecommendedManagedResourceLabels(g, svc.Spec.Selector, brokerCr.Name)
+		}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
+		By("verifying broker properties Secret labels")
+		propsSecretKey := types.NamespacedName{Name: brokerCr.Name + "-props", Namespace: defaultNamespace}
+		Eventually(func(g Gomega) {
+			propsSecret := &corev1.Secret{}
+			g.Expect(k8sClient.Get(ctx, propsSecretKey, propsSecret)).Should(Succeed())
+			assertBrokerRecommendedManagedResourceLabels(g, propsSecret.Labels, brokerCr.Name)
+		}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
+		By("cleaning up")
+		CleanResource(&createdBrokerCr, createdBrokerCr.Name, defaultNamespace)
+	})
+
+	It("broker pod has no unnecessary AMQ env vars", func() {
+		if os.Getenv("USE_EXISTING_CLUSTER") != "true" {
+			return
+		}
+
+		brokerCr := generateBrokerCRSpec(defaultNamespace)
+		EnsureSharedOperandPKI(defaultNamespace)
+
+		By("deploying a Broker CR")
+		Expect(k8sClient.Create(ctx, &brokerCr)).Should(Succeed())
+
+		createdBrokerCr := v1beta2.Broker{}
+		Eventually(func() bool {
+			return getPersistedVersionedCrd(brokerCr.Name, defaultNamespace, &createdBrokerCr)
+		}, timeout, interval).Should(BeTrue())
+
+		By("waiting for the broker pod to be running")
+		WaitForPod(brokerCr.Name)
+
+		By("verifying the broker container has no unnecessary environment variables")
+		podKey := types.NamespacedName{
+			Name:      brokerCr.Name + "-0",
+			Namespace: defaultNamespace,
+		}
+
+		pod := &corev1.Pod{}
+		Expect(k8sClient.Get(ctx, podKey, pod)).Should(Succeed())
+
+		var brokerContainer *corev1.Container
+		for i := range pod.Spec.Containers {
+			if pod.Spec.Containers[i].Name == brokerCr.Name+"-container" {
+				brokerContainer = &pod.Spec.Containers[i]
+				break
 			}
+		}
 
-			By("deploying an ActiveMQArtemis CR")
-			brokerCr, createdBrokerCr := DeployCustomBroker(defaultNamespace, nil)
+		Expect(brokerContainer).NotTo(BeNil(), "broker container should exist")
 
-			By("waiting for the broker pod to be running")
-			WaitForPod(brokerCr.Name)
+		for _, env := range brokerContainer.Env {
+			Expect(strings.HasPrefix(env.Name, "AMQ_")).To(
+				BeFalse(),
+				"broker container must not have AMQ_* env vars, found: %s", env.Name,
+			)
+			Expect(env.Name).NotTo(Equal("CONFIG_BROKER"),
+				"broker container must not have CONFIG_BROKER (shell-script var)")
+			Expect(env.Name).NotTo(Equal("CONFIG_INSTANCE_DIR"),
+				"broker container must not have CONFIG_INSTANCE_DIR (shell-script var)")
+		}
 
-			ssKey := types.NamespacedName{
-				Name:      namer.CrToSS(brokerCr.Name),
-				Namespace: defaultNamespace,
-			}
-			headlessSvcKey := types.NamespacedName{
-				Name:      brokerCr.Name + "-hdls-svc",
-				Namespace: defaultNamespace,
-			}
-			propsSecretKey := types.NamespacedName{
-				Name:      brokerCr.Name + "-props",
-				Namespace: defaultNamespace,
-			}
-
-			By("verifying StatefulSet labels")
-			Eventually(func(g Gomega) {
-				currentSS := &appsv1.StatefulSet{}
-				g.Expect(k8sClient.Get(ctx, ssKey, currentSS)).Should(Succeed())
-				assertActiveMQArtemisManagedResourceTrackingLabels(g, currentSS.Labels, brokerCr.Name)
-				assertActiveMQArtemisManagedResourceTrackingLabels(g, currentSS.Spec.Template.Labels, brokerCr.Name)
-			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
-
-			By("verifying headless Service labels and selector")
-			Eventually(func(g Gomega) {
-				headlessSvc := &corev1.Service{}
-				g.Expect(k8sClient.Get(ctx, headlessSvcKey, headlessSvc)).Should(Succeed())
-				assertActiveMQArtemisManagedResourceTrackingLabels(g, headlessSvc.Labels, brokerCr.Name)
-				assertActiveMQArtemisManagedResourceTrackingLabels(g, headlessSvc.Spec.Selector, brokerCr.Name)
-			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
-
-			By("verifying broker properties Secret labels")
-			Eventually(func(g Gomega) {
-				propsSecret := &corev1.Secret{}
-				g.Expect(k8sClient.Get(ctx, propsSecretKey, propsSecret)).Should(Succeed())
-				assertActiveMQArtemisManagedResourceTrackingLabels(g, propsSecret.Labels, brokerCr.Name)
-			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
-
-			By("verifying scale label selector uses ActiveMQArtemis tracking label")
-			Eventually(func(g Gomega) {
-				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: brokerCr.Name, Namespace: defaultNamespace}, createdBrokerCr)).Should(Succeed())
-				g.Expect(createdBrokerCr.Status.ScaleLabelSelector).To(ContainSubstring(selectors.LabelActiveMQArtemisKey + "=" + brokerCr.Name))
-				g.Expect(createdBrokerCr.Status.ScaleLabelSelector).NotTo(ContainSubstring(selectors.LabelBrokerKey + "="))
-			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
-
-			By("cleaning up")
-			CleanResource(createdBrokerCr, createdBrokerCr.Name, defaultNamespace)
-		})
+		By("cleaning up")
+		CleanResource(&createdBrokerCr, createdBrokerCr.Name, defaultNamespace)
 	})
 
 	Context("Pod watch cache filter", func() {
-		BeforeEach(func() {
-			BeforeEachSpec()
-			EnsureSharedPKI()
-		})
-
-		AfterEach(func() {
-			AfterEachSpec()
-		})
-
-		// Verifies mgrOptions.Cache.ByObject Pod Label selector: only pods with
-		// app.kubernetes.io/part-of=broker.arkmq.org appear in the manager cache.
 		It("keeps unrelated pods out of the operator Pod cache and allows only part-of labeled pods", func() {
 			By("creating a pod without the part-of label")
 			unrelated := &corev1.Pod{

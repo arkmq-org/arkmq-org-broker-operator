@@ -74,17 +74,7 @@ var _ = Describe("broker-service-poc", Label("bsvc"), func() {
 
 			serviceName := NextSpecResourceName()
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
 
 			brokerImage := version.LatestKubeImage
 			jvmRemoteDebug := false
@@ -169,7 +159,7 @@ var _ = Describe("broker-service-poc", Label("bsvc"), func() {
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
 			By("checking broker cr status insync - should be in the service if important to user")
-			brokerKey := types.NamespacedName{Name: crd.Name, Namespace: crd.Namespace}
+			brokerKey := types.NamespacedName{Name: BrokerCRName(crd.Name), Namespace: crd.Namespace}
 			brokerCrd := &broker.Broker{}
 
 			var appPropsRv = ""
@@ -560,7 +550,6 @@ var _ = Describe("broker-service-poc", Label("bsvc"), func() {
 			Expect(k8sClient.Delete(ctx, appClientPemcfgSecret)).Should(Succeed())
 
 			UninstallCert(appCertName, defaultNamespace)
-			UninstallCert(sharedOperandCertName, defaultNamespace)
 		})
 	})
 
@@ -576,17 +565,7 @@ var _ = Describe("broker-service-poc", Label("bsvc"), func() {
 
 			serviceName := NextSpecResourceName()
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
 
 			brokerImage := version.LatestKubeImage
 			crd := broker.BrokerService{
@@ -719,7 +698,7 @@ var _ = Describe("broker-service-poc", Label("bsvc"), func() {
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
 			By("verifying broker applies it")
-			brokerKey := types.NamespacedName{Name: crd.Name, Namespace: crd.Namespace}
+			brokerKey := types.NamespacedName{Name: BrokerCRName(crd.Name), Namespace: crd.Namespace}
 			brokerCrd := &broker.Broker{}
 
 			Eventually(func(g Gomega) {
@@ -735,7 +714,7 @@ var _ = Describe("broker-service-poc", Label("bsvc"), func() {
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
 			By("scraping prometheus metrics and verifying queue-level metrics are exposed")
-			serverName := common.OrdinalFQDNS(serviceName, defaultNamespace, 0)
+			serverName := common.BrokerFQDN(serviceName, defaultNamespace)
 
 			Eventually(func(g Gomega) {
 				transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -855,7 +834,6 @@ var _ = Describe("broker-service-poc", Label("bsvc"), func() {
 			}, existingClusterTimeout, existingClusterInterval).Should(BeTrue())
 
 			UninstallCert(appCertName, defaultNamespace)
-			UninstallCert(sharedOperandCertName, defaultNamespace)
 		})
 	})
 

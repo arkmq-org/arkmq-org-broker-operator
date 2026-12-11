@@ -127,17 +127,7 @@ var _ = Describe("broker-service namespace-based CEL selection", Label("bsvc"), 
 				})
 			}
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
 
 			By("creating BrokerService with namespace CEL selector - production only")
 			crd := broker.BrokerService{
@@ -352,7 +342,6 @@ var _ = Describe("broker-service namespace-based CEL selection", Label("bsvc"), 
 			for _, ns := range []string{prodNamespace, devNamespace, qaNamespace} {
 				UninstallCert("app-cert", ns)
 			}
-			CleanupServiceCerts(serviceName, defaultNamespace)
 		})
 
 		It("should support team-based multi-tenancy with namespace labels", func() {
@@ -411,16 +400,7 @@ var _ = Describe("broker-service namespace-based CEL selection", Label("bsvc"), 
 				})
 			}
 
-			sharedOperandCertName := serviceName + "-" + common.DefaultOperandCertSecretName
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = serviceName
-				candidate.Spec.DNSNames = []string{serviceName, fmt.Sprintf("%s.%s", serviceName, defaultNamespace), fmt.Sprintf("%s.%s.svc.%s", serviceName, defaultNamespace, common.GetClusterDomain()), common.ClusterDNSWildCard(serviceName, defaultNamespace)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
+			EnsureSharedOperandPKI(defaultNamespace)
 
 			By("creating BrokerService for premium tier teams only")
 			crd := broker.BrokerService{
@@ -561,7 +541,6 @@ var _ = Describe("broker-service namespace-based CEL selection", Label("bsvc"), 
 			for _, ns := range []string{paymentsNamespace, ordersNamespace} {
 				UninstallCert("app-cert", ns)
 			}
-			CleanupServiceCerts(serviceName, defaultNamespace)
 		})
 	})
 })

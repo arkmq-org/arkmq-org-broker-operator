@@ -73,6 +73,16 @@ type BrokerServiceInstanceReconciler struct {
 	drainingAddresses map[string]map[string]bool
 }
 
+// BrokerCRName returns the Broker CR name for ordinal 0.
+// Extend with -<N> for elastic scale-out or -<N>f for follower.
+func BrokerCRName(serviceName string) string {
+	return serviceName + "-0"
+}
+
+func (reconciler *BrokerServiceInstanceReconciler) brokerCRName() string {
+	return BrokerCRName(reconciler.instance.Name)
+}
+
 func (reconciler BrokerServiceInstanceReconciler) InitDeployedByNamedKind() error {
 	reconciler.deployed = make(map[reflect.Type][]client.Object)
 	key := client.ObjectKeyFromObject(reconciler.instance)
@@ -259,7 +269,7 @@ func (r *BrokerServiceInstanceReconciler) getOrderedResources() []client.Object 
 	list := []client.Object{
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: r.appPropertiesSecretName()}},
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: r.controlPlaneSecretName()}},
-		&broker.Broker{ObjectMeta: metav1.ObjectMeta{Name: r.instance.Name}},
+		&broker.Broker{ObjectMeta: metav1.ObjectMeta{Name: r.brokerCRName()}},
 		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: r.instance.Name}},
 	}
 
@@ -326,13 +336,9 @@ func (reconciler *BrokerServiceInstanceReconciler) processMonitoring() {
 	}
 
 	reconciler.TrackDesired(monitoring.BuildServiceMonitor(monitoring.ScrapeTarget{
-		Owner:           instance,
-		ServiceSelector: map[string]string{selectors.LabelBrokerService: instance.Name},
-		// The operand certificate is issued for the service name and for
-		// *.<svc>-hdls-svc.<ns>.svc.<domain>. The scrape reaches a pod by IP, and
-		// only the wildcard covers a name that is the pod's, so verify against one
-		// of those: every pod presents the same certificate.
-		ServerName:       common.OrdinalFQDNS(instance.Name, instance.Namespace, 0),
+		Owner:            instance,
+		ServiceSelector:  map[string]string{selectors.LabelBrokerService: instance.Name},
+		ServerName:       common.BrokerFQDN(reconciler.brokerCRName(), instance.Namespace),
 		ClientCertSecret: promCertSecret,
 		CA:               caRef,
 		Labels:           monitoring.Labels("broker-service", instance.Name, instance.Name),
@@ -357,11 +363,14 @@ func (reconciler *BrokerServiceInstanceReconciler) processSpec() (err error) {
 func (reconciler *BrokerServiceInstanceReconciler) processBroker() (err error) {
 
 	var desired *broker.Broker
-	obj := reconciler.CloneOfDeployed(reflect.TypeOf(broker.Broker{}), reconciler.instance.Name)
+	obj := reconciler.CloneOfDeployed(reflect.TypeOf(broker.Broker{}), reconciler.brokerCRName())
 	if obj != nil {
 		desired = obj.(*broker.Broker)
 	} else {
-		desired = common.GenerateBroker(reconciler.instance.Name, reconciler.instance.Namespace)
+		desired = common.GenerateBroker(reconciler.brokerCRName(), reconciler.instance.Namespace)
+	}
+	desired.Labels = map[string]string{
+		selectors.LabelBrokerService: reconciler.instance.Name,
 	}
 	desired.Spec.PersistenceEnabled = false
 	desired.Spec.Labels = map[string]string{
@@ -387,7 +396,7 @@ func (reconciler *BrokerServiceInstanceReconciler) processBroker() (err error) {
 		caSecretName,
 	}
 
-	appPorts, validApps, err := reconciler.processAppSecrets()
+	appPorts, validApps, err := reconciler.processAppSecrets(operandCertSecretName)
 	if err != nil {
 		return err
 	}
@@ -410,7 +419,7 @@ func (reconciler *BrokerServiceInstanceReconciler) processBroker() (err error) {
 	return nil
 }
 
-func (reconciler *BrokerServiceInstanceReconciler) processAppSecrets() (appPorts []int32, validApps []broker.BrokerApp, err error) {
+func (reconciler *BrokerServiceInstanceReconciler) processAppSecrets(operandCertSecretName string) (appPorts []int32, validApps []broker.BrokerApp, err error) {
 	// avoid restart for app onboarding with existing mount points
 	// TODO potentially N app-secrets to overcome 1Mb size limit
 	resourceName := types.NamespacedName{
@@ -491,7 +500,7 @@ func (reconciler *BrokerServiceInstanceReconciler) processAppSecrets() (appPorts
 				reconciler.log.Error(err, "failed to process capabilities for app", "app", app.Name)
 				break
 			}
-			if err = reconciler.processAcceptor(desired, app); err != nil {
+			if err = reconciler.processAcceptor(desired, app, operandCertSecretName); err != nil {
 				reconciler.log.Error(err, "failed to process acceptor for app", "app", app.Name)
 				break
 			}
@@ -559,10 +568,6 @@ func AppPropertiesSecretName(name string) string {
 
 func PropertiesSecretName(name string) string {
 	return fmt.Sprintf("%s%s", name, common.BrokerPropsSuffix)
-}
-
-func certSecretName(cr *broker.BrokerService) string {
-	return fmt.Sprintf("%s-%s", cr.Name, common.DefaultOperandCertSecretName)
 }
 
 func (reconciler *BrokerServiceInstanceReconciler) setValidCondition(err error) {
@@ -691,7 +696,7 @@ func (reconciler *BrokerServiceInstanceReconciler) processStatus(reconcilerError
 			ObservedGeneration: generation,
 		}
 
-		obj := reconciler.CloneOfDeployed(reflect.TypeOf(broker.Broker{}), reconciler.instance.Name)
+		obj := reconciler.CloneOfDeployed(reflect.TypeOf(broker.Broker{}), reconciler.brokerCRName())
 		if obj != nil {
 			deployed := obj.(*broker.Broker)
 			brokerDeployed := meta.FindStatusCondition(deployed.Status.Conditions, broker.DeployedConditionType)
@@ -926,7 +931,10 @@ func (r *BrokerServiceReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&broker.BrokerService{}).
 		Watches(&broker.BrokerApp{}, &appToServiceHandler{}).
 		Watches(&broker.Broker{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []reconcile.Request {
-			return []reconcile.Request{{NamespacedName: client.ObjectKeyFromObject(obj)}}
+			if svcName, ok := obj.GetLabels()[selectors.LabelBrokerService]; ok {
+				return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: svcName, Namespace: obj.GetNamespace()}}}
+			}
+			return nil
 		})).
 		Watches(&corev1.Secret{},
 			handler.EnqueueRequestsFromMapFunc(dependentToServiceMapper),
@@ -1343,10 +1351,10 @@ func (reconciler *BrokerServiceInstanceReconciler) processCapabilities(secret *c
 	return nil
 }
 
-func (reconciler *BrokerServiceInstanceReconciler) processAcceptor(serverConfigPropertiesSecret *corev1.Secret, app *broker.BrokerApp) (err error) {
+func (reconciler *BrokerServiceInstanceReconciler) processAcceptor(serverConfigPropertiesSecret *corev1.Secret, app *broker.BrokerApp, operandCertSecretName string) (err error) {
 
-	// TODO: need data plane trust store, this is access to the control plane trust store
-	// they could be the same but we need two accessors
+	// TODO: potentially need additional per app trust store
+	// do we also onboard via mtls or need OATH for identity
 	trustStorePath, err := reconciler.getTrustStorePath(reconciler.instance)
 	if err != nil {
 		return err
@@ -1355,32 +1363,18 @@ func (reconciler *BrokerServiceInstanceReconciler) processAcceptor(serverConfigP
 	namespacedName := AppIdentity(app)
 
 	pemCfgkey := UnderscoreAppIdentityPrefixed(app, "tls.pemcfg")
-	if serverConfigPropertiesSecret.Data[pemCfgkey], err = reconciler.makePemCfgProps(reconciler.instance); err != nil {
+	if serverConfigPropertiesSecret.Data[pemCfgkey], err = makePemCfgProps(operandCertSecretName); err != nil {
 		return err
 	}
 
 	realmName := jaasConfigRealmName(app)
 
-	// process authN cert login module params
-
-	/* TODO: pull down full DN from app cert
-	// see: appIdentityEntries
-
-	var appCert *tls.Certificate
-	if appCert, err = common.ExtractCertFromSecret(...); err != nil {
-		return nil, err
+	cn, err := reconciler.appCertCN(app)
+	if err != nil {
+		return err
 	}
-
-	var appCertSubject *pkix.Name
-	if operatorCertSubject, err = common.ExtractCertSubject(appCert); err != nil {
-		return nil, err
-	}
-	*/
 	usersBuf := brokerproperties.NewPropsWithHeader()
-	// Escape app name for safe use in regex pattern to prevent regex injection
-	// The namespacedName format is namespace-name which is already validated
-	escapedAppName := common.EscapeForRegex(app.Name)
-	fmt.Fprintf(usersBuf, "%s=/.*%s.*/\n", namespacedName, escapedAppName)
+	fmt.Fprintf(usersBuf, "%s=/.*%s.*/\n", namespacedName, common.EscapeForRegex(cn))
 
 	certUsersCfgKey := UnderscoreAppIdentityPrefixed(app, common.GetCertUsersKey(realmName))
 	serverConfigPropertiesSecret.Data[certUsersCfgKey] = usersBuf.Bytes()
@@ -1477,11 +1471,10 @@ func (reconciler *BrokerServiceInstanceReconciler) getTrustStorePath(_ *broker.B
 		fmt.Sprintf("operator CA secret %q not available", common.GetOperatorCASecretName()), err)
 }
 
-func (reconciler *BrokerServiceInstanceReconciler) makePemCfgProps(service *broker.BrokerService) ([]byte, error) {
-	certSecret := certSecretName(service)
+func makePemCfgProps(operandCertSecretName string) ([]byte, error) {
 	return templates.Render(templates.PemCfg, templates.PemCfgConfig{
-		CertKeyPath: path.Join(common.SecretPathBase, certSecret, "tls.key"),
-		CertCrtPath: path.Join(common.SecretPathBase, certSecret, "tls.crt"),
+		CertKeyPath: path.Join(common.SecretPathBase, operandCertSecretName, "tls.key"),
+		CertCrtPath: path.Join(common.SecretPathBase, operandCertSecretName, "tls.crt"),
 	})
 }
 
@@ -1710,7 +1703,7 @@ func renderControlPlane(cl client.Client, brokerCr *broker.Broker, env []corev1.
 			// install mbean server guard
 			"-Dlog4j2.disableJmx=true -Djavax.management.builder.initial=org.apache.activemq.artemis.core.server.management.ArtemisRbacMBeanServerBuilder",
 			fmt.Sprintf("-javaagent:/opt/agents/jolokia.jar=host=$(%s),config=%s/_jolokia.config", podNameEnvVarName, mountPathRoot),
-			fmt.Sprintf("-javaagent:/opt/agents/prometheus.jar=$(%s):8888:%s/%s", podNameEnvVarName, mountPathRoot, PrometheusConfigFileName),
+			fmt.Sprintf("-javaagent:/opt/agents/prometheus.jar=$(%s):%d:%s/%s", podNameEnvVarName, monitoring.Port, mountPathRoot, PrometheusConfigFileName),
 		},
 		livenessProbe: &corev1.Probe{
 			ProbeHandler: corev1.ProbeHandler{
@@ -1718,8 +1711,7 @@ func renderControlPlane(cl client.Client, brokerCr *broker.Broker, env []corev1.
 					Command: []string{
 						"/bin/bash",
 						"-c",
-						// use curl with mtls as the broker-cert to pull the status to find start state using dns
-						fmt.Sprintf(`export STATEFUL_SET_ORDINAL=${HOSTNAME##*-};curl --cacert %s --cert %s/tls.crt --key %s/tls.key  https://%s:8778/jolokia/read/org.apache.activemq.artemis:broker=%%22%s%%22/Status | grep -w -P "(START|STOPP)(ED|ING)"`, caCertPath, certSecretPath, certSecretPath, common.OrdinalStringFQDNS(brokerCr.Name, brokerCr.Namespace, "$STATEFUL_SET_ORDINAL"), brokerName),
+						fmt.Sprintf(`curl --cacert %s --cert %s/tls.crt --key %s/tls.key https://%s:%d/jolokia/read/org.apache.activemq.artemis:broker=%%22%s%%22/Status | grep -w -P "(START|STOPP)(ED|ING)"`, caCertPath, certSecretPath, certSecretPath, common.BrokerFQDN(brokerCr.Name, brokerCr.Namespace), jolokia_client.Port, brokerName),
 					},
 				},
 			},
@@ -2071,7 +2063,7 @@ type addressDrainResult struct {
 func (reconciler *BrokerServiceInstanceReconciler) checkAddressDrainStatus(ctx context.Context, addresses []DrainingAddressInfo) (map[string]addressDrainResult, error) {
 	brokerCR := &broker.Broker{}
 	brokerKey := types.NamespacedName{
-		Name:      reconciler.instance.Name,
+		Name:      reconciler.brokerCRName(),
 		Namespace: reconciler.instance.Namespace,
 	}
 	if err := reconciler.Get(ctx, brokerKey, brokerCR); err != nil {

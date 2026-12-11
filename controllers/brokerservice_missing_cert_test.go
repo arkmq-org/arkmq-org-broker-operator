@@ -240,7 +240,7 @@ var _ = Describe("brokerservice missing certificate conditions", Label(unitLabel
 
 			// Simulate the broker reporting deployed
 			brokerCR := &v1beta2.Broker{}
-			Expect(cl.Get(context.TODO(), types.NamespacedName{Name: svcName, Namespace: ns}, brokerCR)).To(Succeed())
+			Expect(cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(svcName), Namespace: ns}, brokerCR)).To(Succeed())
 			meta.SetStatusCondition(&brokerCR.Status.Conditions, metav1.Condition{
 				Type: v1beta2.DeployedConditionType, Status: metav1.ConditionTrue, Reason: "AllPodsReady",
 			})
@@ -295,7 +295,7 @@ var _ = Describe("brokerservice missing certificate conditions", Label(unitLabel
 			// Deploy successfully
 			reconcileAndGetStatus(cl)
 			brokerCR := &v1beta2.Broker{}
-			Expect(cl.Get(context.TODO(), types.NamespacedName{Name: svcName, Namespace: ns}, brokerCR)).To(Succeed())
+			Expect(cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(svcName), Namespace: ns}, brokerCR)).To(Succeed())
 			meta.SetStatusCondition(&brokerCR.Status.Conditions, metav1.Condition{
 				Type: v1beta2.DeployedConditionType, Status: metav1.ConditionTrue, Reason: "AllPodsReady",
 			})
@@ -330,7 +330,7 @@ var _ = Describe("brokerservice missing certificate conditions", Label(unitLabel
 			Expect(cl.Create(context.TODO(), restoredCA)).To(Succeed())
 
 			// Need to re-read broker to get fresh resource version
-			Expect(cl.Get(context.TODO(), types.NamespacedName{Name: svcName, Namespace: ns}, brokerCR)).To(Succeed())
+			Expect(cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(svcName), Namespace: ns}, brokerCR)).To(Succeed())
 			meta.SetStatusCondition(&brokerCR.Status.Conditions, metav1.Condition{
 				Type: v1beta2.DeployedConditionType, Status: metav1.ConditionTrue, Reason: "AllPodsReady",
 			})

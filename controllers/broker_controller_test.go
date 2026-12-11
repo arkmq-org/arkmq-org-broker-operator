@@ -28,8 +28,6 @@ import (
 	"strings"
 	"time"
 
-	cmv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
-	cmmetav1 "github.com/cert-manager/cert-manager/pkg/apis/meta/v1"
 	"github.com/go-logr/logr"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -51,7 +49,7 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 
 	BeforeEach(func() {
 		BeforeEachSpec()
-		EnsureSharedPKI()
+		EnsureSharedOperandPKI(defaultNamespace)
 
 		if verbose {
 			fmt.Println("Time with MicroSeconds: ", time.Now().Format("2006-01-02 15:04:05.000000"), " test:", CurrentSpecReport())
@@ -70,7 +68,7 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 
 			ctx := context.Background()
 
-			// empty CRD, name is used for cert subject to match the headless service
+			// empty CRD, name is used for cert subject to match the broker service dns
 			crd := v1beta2.Broker{
 				TypeMeta: metav1.TypeMeta{
 					Kind:       "Broker",
@@ -84,18 +82,6 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 			crd.Spec.BrokerProperties = []string{
 				"messageCounterSamplePeriod=100",
 			}
-
-			sharedOperandCertName := common.DefaultOperandCertSecretName
-			By("installing restricted mtls broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = "arkmq-org-broker-operand"
-				candidate.Spec.DNSNames = []string{common.OrdinalFQDNS(crd.Name, defaultNamespace, 0)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
 
 			controlPlane := mountControlPlane(ctx, &crd)
 
@@ -204,7 +190,7 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 
 			ctx := context.Background()
 
-			// empty CRD, name is used for cert subject to match the headless service
+			// empty CRD, name is used for cert subject to match the broker service dns
 			crd := v1beta2.Broker{
 				TypeMeta: metav1.TypeMeta{
 					Kind:       "Broker",
@@ -215,18 +201,6 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 					Namespace: defaultNamespace,
 				},
 			}
-
-			sharedOperandCertName := common.DefaultOperandCertSecretName
-			By("installing restricted mtls broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = "arkmq-org-broker-operand"
-				candidate.Spec.DNSNames = []string{common.OrdinalFQDNS(crd.Name, defaultNamespace, 0)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
 
 			// how the jdk command line can be configured or modified
 			crd.Spec.Env = []corev1.EnvVar{
@@ -257,7 +231,7 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
-			serverName := common.OrdinalFQDNS(crd.Name, defaultNamespace, 0)
+			serverName := common.BrokerFQDN(crd.Name, defaultNamespace)
 			By("setting up operator identity on http client")
 			httpClient := http.Client{
 				Transport: http.DefaultTransport,
@@ -311,8 +285,6 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 
 			Expect(k8sClient.Delete(ctx, createdCrd)).Should(Succeed())
 			Expect(k8sClient.Delete(ctx, controlPlane)).Should(Succeed())
-
-			UninstallCert(sharedOperandCertName, defaultNamespace)
 		})
 
 	})
@@ -335,18 +307,6 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 					Namespace: defaultNamespace,
 				},
 			}
-
-			sharedOperandCertName := common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = "arkmq-org-broker-operand"
-				candidate.Spec.DNSNames = []string{common.OrdinalFQDNS(crd.Name, defaultNamespace, 0)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
 
 			bpSecretName := crd.Name + "-app-bp"
 			bpSecret := &corev1.Secret{
@@ -487,18 +447,6 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 				},
 			}
 
-			sharedOperandCertName := common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = "arkmq-org-broker-operand"
-				candidate.Spec.DNSNames = []string{common.OrdinalFQDNS(crd.Name, defaultNamespace, 0)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
-
 			bpSecretName := crd.Name + "-app-bp"
 			bpSecret := &corev1.Secret{
 				ObjectMeta: metav1.ObjectMeta{
@@ -614,18 +562,6 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 					Namespace: defaultNamespace,
 				},
 			}
-
-			sharedOperandCertName := common.DefaultOperandCertSecretName
-			By("installing broker cert")
-			InstallCert(sharedOperandCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
-				candidate.Spec.SecretName = sharedOperandCertName
-				candidate.Spec.CommonName = "arkmq-org-broker-operand"
-				candidate.Spec.DNSNames = []string{common.OrdinalFQDNS(crd.Name, defaultNamespace, 0)}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
-					Name: caIssuer.Name,
-					Kind: "ClusterIssuer",
-				}
-			})
 
 			bpSecretName := crd.Name + "-app-bp"
 			bpSecret := &corev1.Secret{
