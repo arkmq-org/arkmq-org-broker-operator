@@ -1962,6 +1962,65 @@ var _ = Describe("brokerservice controller unit", Label(unitLabel), func() {
 		})
 	})
 
+	Context("data-plane service ports", func() {
+
+		It("headless service carries app acceptor ports", Label(unitLabel), func() {
+			scheme := NewServiceUnitTestScheme()
+			ns := "default"
+			svcName := "orders"
+			appName := "shop"
+
+			common.SetOperatorCASecretName("op_ca")
+			DeferCleanup(common.UnsetOperatorCASecretName)
+			common.SetOperatorNameSpace(ns)
+			DeferCleanup(common.UnsetOperatorNameSpace)
+
+			svc := &v1beta2.BrokerService{
+				ObjectMeta: metav1.ObjectMeta{Name: svcName, Namespace: ns},
+			}
+			app := &v1beta2.BrokerApp{
+				ObjectMeta: metav1.ObjectMeta{Name: appName, Namespace: ns},
+				Status: v1beta2.BrokerAppStatus{
+					Service: &v1beta2.BrokerServiceBindingStatus{
+						Name: svcName, Namespace: ns, Secret: "binding-secret", AssignedPort: 61616,
+					},
+				},
+			}
+			WithBoundSpec(app)
+
+			cl := fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(WithCerts(
+					&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}},
+					&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "op_ca", Namespace: ns}, Data: map[string][]byte{"ca.pem": []byte("ca")}},
+					svc, app,
+				)...).
+				WithStatusSubresource(svc, &v1beta2.Broker{}, &v1beta2.BrokerApp{}).
+				WithIndex(&v1beta2.BrokerApp{}, common.AppServiceBindingField, func(rawObj client.Object) []string {
+					a := rawObj.(*v1beta2.BrokerApp)
+					if a.Status.Service != nil {
+						return []string{a.Status.Service.Key()}
+					}
+					return nil
+				}).Build()
+
+			r := NewBrokerServiceReconciler(cl, scheme, nil, logr.New(log.NullLogSink{}))
+			_, err := r.Reconcile(context.TODO(), ctrl.Request{NamespacedName: types.NamespacedName{Name: svcName, Namespace: ns}})
+			Expect(err).NotTo(HaveOccurred())
+
+			k8sSvc := &corev1.Service{}
+			err = cl.Get(context.TODO(), types.NamespacedName{Name: svcName, Namespace: ns}, k8sSvc)
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(k8sSvc.Spec.ClusterIP).To(Equal(corev1.ClusterIPNone), "data-plane service should be headless")
+			Expect(k8sSvc.Spec.Ports).To(HaveLen(1), "should have one port for the bound app")
+			Expect(k8sSvc.Spec.Ports[0].Port).To(Equal(int32(61616)))
+			Expect(k8sSvc.Spec.Ports[0].Name).To(Equal("tcp-61616"))
+			Expect(k8sSvc.Labels).NotTo(HaveKey(selectors.LabelAppKubernetesName),
+				"headless service must not carry app.kubernetes.io/name")
+		})
+	})
+
 	Context("broker CR naming and labelling", func() {
 
 		It("creates broker CR with -0 suffix and service label", Label(unitLabel), func() {
