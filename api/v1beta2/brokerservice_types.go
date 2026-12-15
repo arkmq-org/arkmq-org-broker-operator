@@ -126,11 +126,10 @@ func init() {
 }
 
 const (
-	AppsProvisionedConditionType               = "AppsProvisioned"
-	AppsProvisionedConditionSyncedReason       = "Synced"
-	AppsProvisionedConditionWaitingReason      = "WaitingForBroker"
-	AppsProvisionedConditionNotReadyReason     = "BrokerNotReady"
-	AppsProvisionedConditionDrainPendingReason = "DrainConfigPending"
+	AppsProvisionedConditionType           = "AppsProvisioned"
+	AppsProvisionedConditionSyncedReason   = "Synced"
+	AppsProvisionedConditionWaitingReason  = "WaitingForBroker"
+	AppsProvisionedConditionNotReadyReason = "BrokerNotReady"
 
 	ReadyConditionAddressesPendingEmpty      = "AddressesPendingEmpty"
 	DeployedConditionPortPoolExhaustedReason = "PortPoolExhausted"

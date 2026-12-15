@@ -352,7 +352,7 @@ var _ = Describe("detectDrainingAddresses unit", Label(unitLabel), func() {
 		Expect(result[0].Subscriptions).To(ConsistOf("client-a.events", "client-b.events"))
 	})
 
-	It("sets PendingDrainConfig when sender role is present in old config", Label(unitLabel), func() {
+	It("detects drain candidate for address with sender role in old config", Label(unitLabel), func() {
 		ns := "default"
 		appName := "producer-check-app"
 
@@ -383,7 +383,7 @@ var _ = Describe("detectDrainingAddresses unit", Label(unitLabel), func() {
 		result, err := reconciler.detectDrainingAddresses(app, newAddressTracker(), oldSecretData)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result).To(HaveLen(1))
-		Expect(result[0].PendingDrainConfig).To(BeTrue(), "should flag active producers from deployed config")
+		Expect(result[0].Address).To(Equal("orders"))
 	})
 
 	It("detects removed subscription on a retained multicast address", Label(unitLabel), func() {
@@ -580,135 +580,6 @@ var _ = Describe("detectDrainingAddresses unit", Label(unitLabel), func() {
 		}
 	})
 
-	It("does not set PendingDrainConfig for retained address even when producer role exists", Label(unitLabel), func() {
-		ns := "default"
-		appName := "retained-producer-app"
-
-		app := NewBrokerApp(appName, ns).
-			WithConsumerOf(NewAddressRef("events").WithSubscriptions("kept.events").Build()).
-			WithProducerOf(NewAddressRef("events").Build()).
-			Build()
-
-		reconciler := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
-		reconciler.status.ProvisionedApps = []string{
-			AppIdentityWithGeneration(app),
-		}
-		reconciler.instance.Status.PendingEmpty = []broker.PendingEmptyAddressStatus{
-			{App: AppIdentity(app), Messages: map[string]string{"events::removed.events": "5"}},
-		}
-
-		appIdentity := AppIdentity(app)
-		oldCaps := &brokerproperties.CapabilitiesJSON{
-			AddressConfigurations: map[string]*brokerproperties.AddressConfiguration{
-				"events": {
-					RoutingTypes: brokerproperties.RoutingTypeMulticast,
-					QueueConfigs: map[string]*brokerproperties.QueueConfig{
-						"kept.events":    {RoutingType: brokerproperties.RoutingTypeMulticast, Address: "events"},
-						"removed.events": {RoutingType: brokerproperties.RoutingTypeMulticast, Address: "events"},
-					},
-				},
-			},
-			SecurityRoles: map[string]map[string]*brokerproperties.RolePermissions{
-				"events": {
-					producerRole(appIdentity): {Send: true},
-					consumerRole(appIdentity): {Consume: true},
-				},
-			},
-		}
-		data, err := json.Marshal(oldCaps)
-		Expect(err).NotTo(HaveOccurred())
-		capKey := AppIdentityPrefixed(app, "capabilities.json")
-		oldSecretData := map[string][]byte{capKey: data}
-
-		tracker, err := reconciler.buildAddressTracker(app)
-		Expect(err).NotTo(HaveOccurred())
-
-		result, err := reconciler.detectDrainingAddresses(app, tracker, oldSecretData)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(result).To(HaveLen(1))
-		Expect(result[0].PendingDrainConfig).To(BeFalse(),
-			"retained address should not flag active producers — enabled=false handles it")
-	})
-
-	It("sets PendingDrainConfig on first detection of retained subscription drain", Label(unitLabel), func() {
-		ns := "default"
-		appName := "first-detect-app"
-
-		app := NewBrokerApp(appName, ns).
-			WithConsumerOf(NewAddressRef("events").WithSubscriptions("kept.events").Build()).
-			WithProducerOf(NewAddressRef("events").Build()).
-			Build()
-
-		reconciler := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
-		reconciler.status.ProvisionedApps = []string{
-			AppIdentityWithGeneration(app),
-		}
-
-		appIdentity := AppIdentity(app)
-		oldCaps := &brokerproperties.CapabilitiesJSON{
-			AddressConfigurations: map[string]*brokerproperties.AddressConfiguration{
-				"events": {
-					RoutingTypes: brokerproperties.RoutingTypeMulticast,
-					QueueConfigs: map[string]*brokerproperties.QueueConfig{
-						"kept.events":    {RoutingType: brokerproperties.RoutingTypeMulticast, Address: "events"},
-						"removed.events": {RoutingType: brokerproperties.RoutingTypeMulticast, Address: "events"},
-					},
-				},
-			},
-			SecurityRoles: map[string]map[string]*brokerproperties.RolePermissions{
-				"events": {
-					producerRole(appIdentity): {Send: true},
-				},
-			},
-		}
-		data, err := json.Marshal(oldCaps)
-		Expect(err).NotTo(HaveOccurred())
-		capKey := AppIdentityPrefixed(app, "capabilities.json")
-		oldSecretData := map[string][]byte{capKey: data}
-
-		tracker, err := reconciler.buildAddressTracker(app)
-		Expect(err).NotTo(HaveOccurred())
-
-		result, err := reconciler.detectDrainingAddresses(app, tracker, oldSecretData)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(result).To(HaveLen(1))
-		Expect(result[0].PendingDrainConfig).To(BeTrue(),
-			"first detection should gate Jolokia until enabled=false config is deployed")
-	})
-
-	It("clears PendingDrainConfig when sender role was already revoked", Label(unitLabel), func() {
-		ns := "default"
-		appName := "revoked-producer-app"
-
-		app := NewBrokerApp(appName, ns).Build()
-
-		reconciler := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
-		reconciler.status.ProvisionedApps = []string{
-			AppIdentityWithGeneration(app),
-		}
-
-		appIdentity := AppIdentity(app)
-		oldCaps := &brokerproperties.CapabilitiesJSON{
-			AddressConfigurations: map[string]*brokerproperties.AddressConfiguration{
-				"orders": {RoutingTypes: brokerproperties.RoutingTypeAnycast},
-			},
-			SecurityRoles: map[string]map[string]*brokerproperties.RolePermissions{
-				"orders": {
-					consumerRole(appIdentity): {Consume: true},
-				},
-			},
-		}
-		data, err := json.Marshal(oldCaps)
-		Expect(err).NotTo(HaveOccurred())
-		capKey := AppIdentityPrefixed(app, "capabilities.json")
-		oldSecretData := map[string][]byte{capKey: data}
-
-		result, err := reconciler.detectDrainingAddresses(app, newAddressTracker(), oldSecretData)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(result).To(HaveLen(1))
-		Expect(result[0].PendingDrainConfig).To(BeFalse(), "should not flag producers when sender role was already revoked")
-	})
-
 	It("detects both addresses when a second is removed while the first is still draining", Label(unitLabel), func() {
 		ns := "default"
 		appName := "sequential-drain-app"
@@ -753,10 +624,8 @@ var _ = Describe("detectDrainingAddresses unit", Label(unitLabel), func() {
 		for _, dai := range result {
 			byAddr[dai.Address] = dai
 		}
-		Expect(byAddr["A"].PendingDrainConfig).To(BeTrue(),
-			"A has active send — needs drain config deployed first")
-		Expect(byAddr["B"].PendingDrainConfig).To(BeFalse(),
-			"B already had send revoked — drain config already in place")
+		Expect(byAddr).To(HaveKey("A"), "A should be a drain candidate")
+		Expect(byAddr).To(HaveKey("B"), "B should be a drain candidate")
 	})
 
 	It("does not flag a cross-app consumed address as a drain candidate", Label(unitLabel), func() {
@@ -847,29 +716,15 @@ var _ = Describe("detectDrainingAddresses unit", Label(unitLabel), func() {
 
 var _ = Describe("isDrainConfigApplied unit", Label(unitLabel), func() {
 
-	It("returns false when any candidate has active producers", Label(unitLabel), func() {
-		ns := "default"
-		reconciler := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
-
-		candidates := []DrainingAddressInfo{
-			{Address: "orders", PendingDrainConfig: true},
-		}
-		Expect(reconciler.isDrainConfigApplied(candidates)).To(BeFalse(),
-			"should not allow Jolokia check when producers are still active")
-	})
-
 	It("returns false when AppsProvisioned is not synced", Label(unitLabel), func() {
 		ns := "default"
 		reconciler := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
 
-		candidates := []DrainingAddressInfo{
-			{Address: "orders", PendingDrainConfig: false},
-		}
-		Expect(reconciler.isDrainConfigApplied(candidates)).To(BeFalse(),
+		Expect(reconciler.isDrainConfigApplied()).To(BeFalse(),
 			"should not allow Jolokia check when AppsProvisioned condition is missing")
 	})
 
-	It("returns true when no active producers and AppsProvisioned is synced", Label(unitLabel), func() {
+	It("returns true when AppsProvisioned is synced", Label(unitLabel), func() {
 		ns := "default"
 		reconciler := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
 
@@ -879,129 +734,39 @@ var _ = Describe("isDrainConfigApplied unit", Label(unitLabel), func() {
 			Reason: broker.AppsProvisionedConditionSyncedReason,
 		})
 
-		candidates := []DrainingAddressInfo{
-			{Address: "orders", PendingDrainConfig: false},
-		}
-		Expect(reconciler.isDrainConfigApplied(candidates)).To(BeTrue(),
-			"should allow Jolokia check when producers revoked and config applied")
+		Expect(reconciler.isDrainConfigApplied()).To(BeTrue(),
+			"should allow Jolokia check when config applied")
 	})
 
-	It("transitions Synced to DrainConfigPending when drain addresses are pushed", Label(unitLabel), func() {
+	It("skips Jolokia on first detection, allows on second when config applied", Label(unitLabel), func() {
 		ns := "default"
-		appName := "drain-transition-app"
+		appName := "drain-gate-app"
 
-		app := NewBrokerApp(appName, ns).
-			WithConsumerOf(NewAddressRef("events").WithSubscriptions("kept.events").Build()).
-			WithProducerOf(NewAddressRef("events").Build()).
-			Build()
-
+		app := NewBrokerApp(appName, ns).Build()
 		appIdentity := AppIdentity(app)
-		oldCaps := &brokerproperties.CapabilitiesJSON{
-			AddressConfigurations: map[string]*brokerproperties.AddressConfiguration{
-				"events": {
-					RoutingTypes: brokerproperties.RoutingTypeMulticast,
-					QueueConfigs: map[string]*brokerproperties.QueueConfig{
-						"kept.events":    {RoutingType: brokerproperties.RoutingTypeMulticast, Address: "events"},
-						"removed.events": {RoutingType: brokerproperties.RoutingTypeMulticast, Address: "events"},
-					},
-				},
-			},
-		}
-		data, err := json.Marshal(oldCaps)
-		Expect(err).NotTo(HaveOccurred())
-		capKey := AppIdentityPrefixed(app, "capabilities.json")
-		oldSecretData := map[string][]byte{capKey: data}
+		candidates := []DrainingAddressInfo{{Address: "orders"}}
 
-		By("reconcile N: drain detected while AppsProvisioned is Synced")
-		reconcilerN := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
-		reconcilerN.status.ProvisionedApps = []string{AppIdentityWithGeneration(app)}
-		meta.SetStatusCondition(&reconcilerN.instance.Status.Conditions, metav1.Condition{
+		By("reconcile 1: first detection — all candidates are fresh")
+		reconciler1 := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
+		tracked1, fresh1 := reconciler1.partitionByDrainStatus(appIdentity, candidates)
+		Expect(tracked1).To(BeEmpty(), "not in PendingEmpty — first detection")
+		Expect(fresh1).To(HaveLen(1))
+
+		By("reconcile 2: entry tracked — candidate is tracked, Jolokia can proceed")
+		reconciler2 := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
+		reconciler2.instance.Status.PendingEmpty = []broker.PendingEmptyAddressStatus{
+			{App: appIdentity, Messages: map[string]string{"orders": "5"}},
+		}
+		meta.SetStatusCondition(&reconciler2.instance.Status.Conditions, metav1.Condition{
 			Type:   broker.AppsProvisionedConditionType,
 			Status: metav1.ConditionTrue,
 			Reason: broker.AppsProvisionedConditionSyncedReason,
 		})
 
-		trackerN, buildErr := reconcilerN.buildAddressTracker(app)
-		Expect(buildErr).NotTo(HaveOccurred())
-		candidatesN, err := reconcilerN.detectDrainingAddresses(app, trackerN, oldSecretData)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(candidatesN).To(HaveLen(1))
-
-		reconcilerN.applyDrainingAddresses(appIdentity, candidatesN, trackerN)
-		reconcilerN.status.PendingEmpty = append(reconcilerN.status.PendingEmpty,
-			buildPendingEmptyStatus(appIdentity, candidatesN))
-
-		conditionN := metav1.Condition{
-			Type:   broker.AppsProvisionedConditionType,
-			Status: metav1.ConditionTrue,
-			Reason: broker.AppsProvisionedConditionSyncedReason,
-		}
-		reconcilerN.applyDrainProvisionedTransition(&conditionN)
-
-		Expect(conditionN.Status).To(Equal(metav1.ConditionFalse),
-			"Synced + drain pending should transition to DrainConfigPending")
-		Expect(conditionN.Reason).To(Equal(broker.AppsProvisionedConditionDrainPendingReason))
-
-		By("reconcile N+1: isDrainConfigApplied sees DrainConfigPending (False)")
-		reconcilerN1 := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
-		reconcilerN1.status.ProvisionedApps = []string{AppIdentityWithGeneration(app)}
-		reconcilerN1.instance.Status.PendingEmpty = reconcilerN.status.PendingEmpty
-		meta.SetStatusCondition(&reconcilerN1.instance.Status.Conditions, conditionN)
-
-		trackerN1, buildErr := reconcilerN1.buildAddressTracker(app)
-		Expect(buildErr).NotTo(HaveOccurred())
-		candidatesN1, err := reconcilerN1.detectDrainingAddresses(app, trackerN1, oldSecretData)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(candidatesN1[0].PendingDrainConfig).To(BeFalse())
-
-		Expect(reconcilerN1.isDrainConfigApplied(candidatesN1)).To(BeFalse(),
-			"should not report config applied while in DrainConfigPending state")
-
-		By("reconcile N+2: broker applies config, DrainConfigPending + True → Synced")
-		reconcilerN1.applyDrainingAddresses(appIdentity, candidatesN1, trackerN1)
-		reconcilerN1.status.PendingEmpty = append(reconcilerN1.status.PendingEmpty,
-			buildPendingEmptyStatus(appIdentity, candidatesN1))
-
-		conditionN2 := metav1.Condition{
-			Type:   broker.AppsProvisionedConditionType,
-			Status: metav1.ConditionTrue,
-			Reason: broker.AppsProvisionedConditionSyncedReason,
-		}
-		reconcilerN1.applyDrainProvisionedTransition(&conditionN2)
-
-		Expect(conditionN2.Status).To(Equal(metav1.ConditionTrue),
-			"DrainConfigPending + True should transition to Synced (fresh)")
-		Expect(conditionN2.Reason).To(Equal(broker.AppsProvisionedConditionSyncedReason))
-
-		By("reconcile N+2 continued: isDrainConfigApplied now returns true")
-		reconcilerN2 := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
-		reconcilerN2.status.ProvisionedApps = []string{AppIdentityWithGeneration(app)}
-		reconcilerN2.instance.Status.PendingEmpty = reconcilerN1.status.PendingEmpty
-		meta.SetStatusCondition(&reconcilerN2.instance.Status.Conditions, conditionN2)
-
-		trackerN2, buildErr := reconcilerN2.buildAddressTracker(app)
-		Expect(buildErr).NotTo(HaveOccurred())
-		candidatesN2, err := reconcilerN2.detectDrainingAddresses(app, trackerN2, oldSecretData)
-		Expect(err).NotTo(HaveOccurred())
-
-		Expect(reconcilerN2.isDrainConfigApplied(candidatesN2)).To(BeTrue(),
-			"should report config applied after DrainConfigPending → Synced transition")
-
-		By("reconcile N+3: Synced stays Synced while drain is active (no oscillation)")
-		reconcilerN2.applyDrainingAddresses(appIdentity, candidatesN2, trackerN2)
-		reconcilerN2.status.PendingEmpty = append(reconcilerN2.status.PendingEmpty,
-			buildPendingEmptyStatus(appIdentity, candidatesN2))
-
-		conditionN3 := metav1.Condition{
-			Type:   broker.AppsProvisionedConditionType,
-			Status: metav1.ConditionTrue,
-			Reason: broker.AppsProvisionedConditionSyncedReason,
-		}
-		reconcilerN2.applyDrainProvisionedTransition(&conditionN3)
-
-		Expect(conditionN3.Status).To(Equal(metav1.ConditionTrue),
-			"Synced should not re-transition to DrainConfigPending while drain is active")
-		Expect(conditionN3.Reason).To(Equal(broker.AppsProvisionedConditionSyncedReason))
+		tracked2, _ := reconciler2.partitionByDrainStatus(appIdentity, candidates)
+		Expect(tracked2).To(HaveLen(1), "tracked in PendingEmpty — config was pushed")
+		Expect(reconciler2.isDrainConfigApplied()).To(BeTrue(),
+			"Jolokia should proceed when entry is tracked and config is applied")
 	})
 })
 
@@ -1936,165 +1701,502 @@ var _ = Describe("sequential address removal during drain", Label(unitLabel), fu
 	})
 })
 
-var _ = Describe("drain state machine per-app re-entry", Label(unitLabel), func() {
+var _ = Describe("drain gating", Label(unitLabel), func() {
 
-	It("should re-trigger DrainConfigPending when a second app starts draining", Label(unitLabel), func() {
+	It("partitions all candidates as fresh when app has no prior PendingEmpty", Label(unitLabel), func() {
 		ns := "default"
-		appA := NewBrokerApp("app-a", ns).
-			WithAddresses(NewAddressType("orders").Build()).
-			Build()
-		appB := NewBrokerApp("app-b", ns).Build()
+		identity := AppIdentity(NewBrokerApp("app-a", ns).Build())
 
-		identityA := AppIdentity(appA)
-		identityB := AppIdentity(appB)
-
-		By("setting up: App A is draining, broker confirmed → Synced, PendingEmpty has App A")
 		reconciler := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
-		reconciler.status.ProvisionedApps = []string{
-			AppIdentityWithGeneration(appA),
-			AppIdentityWithGeneration(appB),
-		}
+
+		candidates := []DrainingAddressInfo{{Address: "orders"}}
+		tracked, fresh := reconciler.partitionByDrainStatus(identity, candidates)
+		Expect(tracked).To(BeEmpty(), "no prior PendingEmpty — all should be fresh")
+		Expect(fresh).To(HaveLen(1))
+	})
+
+	It("partitions tracked vs fresh at entry granularity", Label(unitLabel), func() {
+		ns := "default"
+		identity := AppIdentity(NewBrokerApp("app-a", ns).Build())
+
+		reconciler := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
 		reconciler.instance.Status.PendingEmpty = []broker.PendingEmptyAddressStatus{
-			{App: identityA, Messages: map[string]string{"notifications": "5"}},
+			{App: identity, Messages: map[string]string{"events::sub-a.events": "5"}},
 		}
+
+		candidates := []DrainingAddressInfo{
+			{Address: "events", Subscriptions: []string{"sub-a.events"}},
+			{Address: "events", Subscriptions: []string{"sub-b.events"}},
+		}
+		tracked, fresh := reconciler.partitionByDrainStatus(identity, candidates)
+		Expect(tracked).To(HaveLen(1), "sub-a was previously tracked")
+		Expect(tracked[0].Subscriptions).To(ConsistOf("sub-a.events"))
+		Expect(fresh).To(HaveLen(1), "sub-b is newly detected")
+		Expect(fresh[0].Subscriptions).To(ConsistOf("sub-b.events"))
+	})
+
+	It("blocks Jolokia when AppsProvisioned is false even if entries are tracked", Label(unitLabel), func() {
+		ns := "default"
+		reconciler := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
 		meta.SetStatusCondition(&reconciler.instance.Status.Conditions, metav1.Condition{
+			Type:   broker.AppsProvisionedConditionType,
+			Status: metav1.ConditionFalse,
+			Reason: broker.AppsProvisionedConditionWaitingReason,
+		})
+
+		Expect(reconciler.isDrainConfigApplied()).To(BeFalse(),
+			"Jolokia should be blocked when broker hasn't confirmed the config")
+	})
+
+	It("gates sequential subscription removal across generations", Label(unitLabel), func() {
+		ns := "default"
+		appName := "sequential-sub-app"
+
+		// App starts with 3 subscriptions: alpha, beta, gamma
+		// Gen 2: alpha removed → drain detected
+		// Gen 3: beta removed while alpha still draining → beta must wait for config
+		app := NewBrokerApp(appName, ns).
+			WithAddresses(NewAddressType("events").WithSubscriptions("beta.events", "gamma.events").WithPubSub(true).Build()).
+			WithConsumerOf(NewAddressRef("events").WithSubscriptions("beta.events", "gamma.events").Build()).
+			WithProducerOf(NewAddressRef("events").Build()).
+			Build()
+
+		appIdentity := AppIdentity(app)
+		capKey := AppIdentityPrefixed(app, "capabilities.json")
+
+		By("gen 2: alpha removed — secret still has alpha + beta + gamma from gen 1")
+		gen1Caps := &brokerproperties.CapabilitiesJSON{
+			AddressConfigurations: map[string]*brokerproperties.AddressConfiguration{
+				"events": {
+					RoutingTypes: brokerproperties.RoutingTypeMulticast,
+					QueueConfigs: map[string]*brokerproperties.QueueConfig{
+						"alpha.events": {RoutingType: brokerproperties.RoutingTypeMulticast, Address: "events", Enabled: ptr.To(true)},
+						"beta.events":  {RoutingType: brokerproperties.RoutingTypeMulticast, Address: "events", Enabled: ptr.To(true)},
+						"gamma.events": {RoutingType: brokerproperties.RoutingTypeMulticast, Address: "events", Enabled: ptr.To(true)},
+					},
+				},
+			},
+		}
+		gen1Data, err := json.Marshal(gen1Caps)
+		Expect(err).NotTo(HaveOccurred())
+
+		// App spec at gen 2 has beta + gamma (alpha removed)
+		app.Spec.Addresses[0].Subscriptions = []string{"beta.events", "gamma.events"}
+		app.Spec.Capabilities[0].ConsumerOf[0].Subscriptions = []string{"beta.events", "gamma.events"}
+		WithBoundSpec(app)
+
+		reconciler1 := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
+		reconciler1.status.ProvisionedApps = []string{AppIdentityWithGeneration(app)}
+		meta.SetStatusCondition(&reconciler1.instance.Status.Conditions, metav1.Condition{
 			Type:   broker.AppsProvisionedConditionType,
 			Status: metav1.ConditionTrue,
 			Reason: broker.AppsProvisionedConditionSyncedReason,
 		})
 
-		By("App B now has drain candidates with PendingDrainConfig")
-		reconciler.status.PendingEmpty = []broker.PendingEmptyAddressStatus{
-			{App: identityA, Messages: map[string]string{"notifications": "5"}},
-			{App: identityB, Messages: map[string]string{"alerts": "unknown"}},
+		tracker1, buildErr := reconciler1.buildAddressTracker(app)
+		Expect(buildErr).NotTo(HaveOccurred())
+		candidates1, err := reconciler1.detectDrainingAddresses(app, tracker1, map[string][]byte{capKey: gen1Data})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(candidates1).To(HaveLen(1))
+		Expect(candidates1[0].Subscriptions).To(ConsistOf("alpha.events"),
+			"gen 2: only alpha should be detected as removed")
+
+		// First detection: all candidates are fresh → Jolokia skipped
+		tracked1, fresh1 := reconciler1.partitionByDrainStatus(appIdentity, candidates1)
+		Expect(tracked1).To(BeEmpty(), "first detection: nothing previously tracked")
+		Expect(fresh1).To(HaveLen(1), "first detection: alpha is fresh")
+
+		By("gen 3: beta also removed — secret now has alpha(disabled) + beta + gamma from gen 2 drain")
+		// Simulate: after gen 2 drain was pushed, the secret has alpha disabled
+		gen2DrainCaps := &brokerproperties.CapabilitiesJSON{
+			AddressConfigurations: map[string]*brokerproperties.AddressConfiguration{
+				"events": {
+					RoutingTypes: brokerproperties.RoutingTypeMulticast,
+					QueueConfigs: map[string]*brokerproperties.QueueConfig{
+						"alpha.events": {RoutingType: brokerproperties.RoutingTypeMulticast, Address: "events", Enabled: ptr.To(false)},
+						"beta.events":  {RoutingType: brokerproperties.RoutingTypeMulticast, Address: "events", Enabled: ptr.To(true)},
+						"gamma.events": {RoutingType: brokerproperties.RoutingTypeMulticast, Address: "events", Enabled: ptr.To(true)},
+					},
+				},
+			},
 		}
+		gen2Data, err := json.Marshal(gen2DrainCaps)
+		Expect(err).NotTo(HaveOccurred())
 
-		condition := metav1.Condition{
-			Type:   broker.AppsProvisionedConditionType,
-			Status: metav1.ConditionTrue,
-			Reason: broker.AppsProvisionedConditionSyncedReason,
+		// App spec at gen 3 has only gamma (beta also removed)
+		app.Spec.Addresses[0].Subscriptions = []string{"gamma.events"}
+		app.Spec.Capabilities[0].ConsumerOf[0].Subscriptions = []string{"gamma.events"}
+		app.Status.BoundSpec = nil
+		WithBoundSpec(app)
+
+		reconciler2 := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
+		reconciler2.status.ProvisionedApps = []string{AppIdentityWithGeneration(app)}
+		reconciler2.instance.Status.PendingEmpty = []broker.PendingEmptyAddressStatus{
+			{App: appIdentity, Messages: map[string]string{"events::alpha.events": "5"}},
 		}
-		reconciler.applyDrainProvisionedTransition(&condition)
-
-		Expect(condition.Status).To(Equal(metav1.ConditionFalse),
-			"should transition to DrainConfigPending when new app starts draining, "+
-				"even though PendingEmpty was already non-empty from App A")
-		Expect(condition.Reason).To(Equal(broker.AppsProvisionedConditionDrainPendingReason))
-	})
-
-	It("should re-trigger DrainConfigPending when same app has a second config change", Label(unitLabel), func() {
-		ns := "default"
-		appA := NewBrokerApp("app-a", ns).
-			WithAddresses(NewAddressType("orders").Build()).
-			Build()
-
-		identityA := AppIdentity(appA)
-
-		By("App A is draining 'notifications', broker confirmed → Synced")
-		reconciler := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
-		reconciler.status.ProvisionedApps = []string{AppIdentityWithGeneration(appA)}
-		reconciler.instance.Status.PendingEmpty = []broker.PendingEmptyAddressStatus{
-			{App: identityA, Messages: map[string]string{"notifications": "5"}},
-		}
-		meta.SetStatusCondition(&reconciler.instance.Status.Conditions, metav1.Condition{
+		meta.SetStatusCondition(&reconciler2.instance.Status.Conditions, metav1.Condition{
 			Type:   broker.AppsProvisionedConditionType,
 			Status: metav1.ConditionTrue,
 			Reason: broker.AppsProvisionedConditionSyncedReason,
 		})
 
-		By("App A now also removes 'alerts' — new drain config needed")
-		reconciler.status.PendingEmpty = []broker.PendingEmptyAddressStatus{
-			{App: identityA, Messages: map[string]string{"notifications": "5", "alerts": "unknown"}},
-		}
+		tracker2, buildErr := reconciler2.buildAddressTracker(app)
+		Expect(buildErr).NotTo(HaveOccurred())
+		candidates2, err := reconciler2.detectDrainingAddresses(app, tracker2, map[string][]byte{capKey: gen2Data})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(candidates2).To(HaveLen(1))
+		Expect(candidates2[0].Subscriptions).To(ConsistOf("alpha.events", "beta.events"),
+			"gen 3: both alpha (still draining) and beta (newly removed) should be candidates")
 
-		condition := metav1.Condition{
+		tracked2, fresh2 := reconciler2.partitionByDrainStatus(appIdentity, candidates2)
+		Expect(fresh2).To(HaveLen(1), "beta is new — its enabled=false config hasn't been pushed yet")
+		Expect(fresh2[0].Subscriptions).To(ContainElement("beta.events"))
+		Expect(tracked2).To(BeEmpty(),
+			"alpha+beta are in the same DrainingAddressInfo; since beta is new, "+
+				"the whole candidate is fresh — alpha won't be checked prematurely")
+	})
+})
+
+var _ = Describe("app deletion after partial subscription drain", Label(unitLabel), func() {
+
+	It("should not deadlock drain when app is deleted after a subscription drain completed", Label(unitLabel), func() {
+		ns := "default"
+		appName := "sub-then-delete-app"
+
+		app := NewBrokerApp(appName, ns).
+			WithAddresses(NewAddressType("events").WithSubscriptions("kept.events", "removed.events").WithPubSub(true).Build()).
+			WithProducerOf(NewAddressRef("events").Build()).
+			WithConsumerOf(NewAddressRef("events").WithSubscriptions("kept.events", "removed.events").Build()).
+			Build()
+
+		capKey := AppIdentityPrefixed(app, "capabilities.json")
+		appIdentity := AppIdentity(app)
+
+		// Capabilities after the removed.events subscription drain completed:
+		// only kept.events remains, enabled=true.
+		postDrainCaps := &brokerproperties.CapabilitiesJSON{
+			AddressConfigurations: map[string]*brokerproperties.AddressConfiguration{
+				"events": {
+					RoutingTypes: brokerproperties.RoutingTypeMulticast,
+					QueueConfigs: map[string]*brokerproperties.QueueConfig{
+						"kept.events": {
+							RoutingType: brokerproperties.RoutingTypeMulticast,
+							Address:     "events",
+							Enabled:     ptr.To(true),
+						},
+					},
+				},
+			},
+			SecurityRoles: map[string]map[string]*brokerproperties.RolePermissions{
+				"events": {
+					producerRole(appIdentity): {Send: true},
+				},
+				"events::kept.events": {
+					consumerRole(appIdentity): {Consume: true},
+				},
+			},
+		}
+		postDrainData, err := json.Marshal(postDrainCaps)
+		Expect(err).NotTo(HaveOccurred())
+		oldSecretData := map[string][]byte{capKey: postDrainData}
+
+		reconciler := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
+		reconciler.status.ProvisionedApps = []string{AppIdentityWithGeneration(app)}
+		meta.SetStatusCondition(&reconciler.instance.Status.Conditions, metav1.Condition{
 			Type:   broker.AppsProvisionedConditionType,
 			Status: metav1.ConditionTrue,
 			Reason: broker.AppsProvisionedConditionSyncedReason,
-		}
-		reconciler.applyDrainProvisionedTransition(&condition)
+		})
+		Expect(reconciler.Client.Create(context.TODO(), app)).To(Succeed())
 
-		Expect(condition.Status).To(Equal(metav1.ConditionFalse),
-			"should transition to DrainConfigPending for new drain addresses on same app")
-		Expect(condition.Reason).To(Equal(broker.AppsProvisionedConditionDrainPendingReason))
+		now := metav1.Now()
+		app.DeletionTimestamp = &now
+		app.Finalizers = []string{broker.AddressesPendingEmptyFinalizer}
+
+		By("reconcile 1: first detection — all candidates are fresh")
+		tracker, buildErr := reconciler.buildAddressTracker(app)
+		Expect(buildErr).NotTo(HaveOccurred())
+		candidates, err := reconciler.detectDrainingAddresses(app, tracker, oldSecretData)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(candidates).To(HaveLen(1))
+		Expect(candidates[0].Subscriptions).To(ConsistOf("kept.events"))
+
+		tracked, fresh := reconciler.partitionByDrainStatus(appIdentity, candidates)
+		Expect(tracked).To(BeEmpty(), "first detection: nothing previously tracked")
+		Expect(fresh).To(HaveLen(1), "first detection: kept.events is fresh")
+
+		By("reconcile 2: entry is tracked, config applied — Jolokia proceeds")
+		reconciler2 := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
+		reconciler2.status.ProvisionedApps = []string{AppIdentityWithGeneration(app)}
+		reconciler2.instance.Status.PendingEmpty = []broker.PendingEmptyAddressStatus{
+			{App: appIdentity, Messages: map[string]string{"events::kept.events": "unknown"}},
+		}
+		meta.SetStatusCondition(&reconciler2.instance.Status.Conditions, metav1.Condition{
+			Type:   broker.AppsProvisionedConditionType,
+			Status: metav1.ConditionTrue,
+			Reason: broker.AppsProvisionedConditionSyncedReason,
+		})
+
+		tracker2 := newAddressTracker()
+		candidates2, err := reconciler2.detectDrainingAddresses(app, tracker2, oldSecretData)
+		Expect(err).NotTo(HaveOccurred())
+		tracked2, _ := reconciler2.partitionByDrainStatus(appIdentity, candidates2)
+		Expect(tracked2).To(HaveLen(1), "kept.events is now tracked — Jolokia can proceed")
+		Expect(reconciler2.isDrainConfigApplied()).To(BeTrue(),
+			"Jolokia check should proceed — no deadlock")
+
+		By("reconcile 3+: verify the feedback loop does not regress")
+		// applyDrainingAddresses writes drain entries back to the tracker,
+		// processCapabilities regenerates the secret from that tracker.
+		// The old bug: the regenerated secret was identical, so on the next
+		// reconcile the same candidates were detected with PendingDrainConfig
+		// permanently true, and Jolokia was never reached.
+		// Verify that feeding the regenerated secret back as oldSecretData
+		// still allows the Jolokia check on subsequent reconciles.
+		reconciler2.applyDrainingAddresses(appIdentity, candidates2, tracker2)
+		regeneratedSecret := &corev1.Secret{Data: make(map[string][]byte)}
+		Expect(reconciler2.processCapabilities(regeneratedSecret, app, tracker2)).To(Succeed())
+
+		for cycle := 3; cycle <= 5; cycle++ {
+			r := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
+			r.status.ProvisionedApps = []string{AppIdentityWithGeneration(app)}
+			r.instance.Status.PendingEmpty = []broker.PendingEmptyAddressStatus{
+				{App: appIdentity, Messages: map[string]string{"events::kept.events": "10"}},
+			}
+			meta.SetStatusCondition(&r.instance.Status.Conditions, metav1.Condition{
+				Type:   broker.AppsProvisionedConditionType,
+				Status: metav1.ConditionTrue,
+				Reason: broker.AppsProvisionedConditionSyncedReason,
+			})
+
+			t := newAddressTracker()
+			c, err := r.detectDrainingAddresses(app, t, regeneratedSecret.Data)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(c).NotTo(BeEmpty(), "cycle %d: should still detect drain candidates", cycle)
+
+			tr, _ := r.partitionByDrainStatus(appIdentity, c)
+			Expect(tr).NotTo(BeEmpty(), "cycle %d: entries should be tracked, not fresh", cycle)
+			Expect(r.isDrainConfigApplied()).To(BeTrue(),
+				"cycle %d: Jolokia check must remain reachable — no deadlock regression", cycle)
+
+			r.applyDrainingAddresses(appIdentity, c, t)
+			regeneratedSecret = &corev1.Secret{Data: make(map[string][]byte)}
+			Expect(r.processCapabilities(regeneratedSecret, app, t)).To(Succeed())
+		}
 	})
 
-	It("isDrainConfigApplied gates on DrainConfigPending after second app triggers re-entry", Label(unitLabel), func() {
+	It("gates Jolokia when config not yet applied even if entries are tracked", Label(unitLabel), func() {
 		ns := "default"
-		appB := NewBrokerApp("app-b", ns).Build()
+		appName := "config-pending-app"
+		app := NewBrokerApp(appName, ns).Build()
+		appIdentity := AppIdentity(app)
 
-		identityA := AppIdentity(NewBrokerApp("app-a", ns).Build())
-
-		By("after applyDrainProvisionedTransition sets DrainConfigPending for new app")
 		reconciler := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
-		reconciler.status.ProvisionedApps = []string{
-			identityA + "@1",
-			AppIdentityWithGeneration(appB),
-		}
 		reconciler.instance.Status.PendingEmpty = []broker.PendingEmptyAddressStatus{
-			{App: identityA, Messages: map[string]string{"notifications": "5"}},
+			{App: appIdentity, Messages: map[string]string{"orders": "5"}},
 		}
 		meta.SetStatusCondition(&reconciler.instance.Status.Conditions, metav1.Condition{
 			Type:   broker.AppsProvisionedConditionType,
 			Status: metav1.ConditionFalse,
-			Reason: broker.AppsProvisionedConditionDrainPendingReason,
+			Reason: broker.AppsProvisionedConditionWaitingReason,
 		})
 
-		candidatesB := []DrainingAddressInfo{
-			{Address: "alerts", PendingDrainConfig: false},
-		}
-
-		result := reconciler.isDrainConfigApplied(candidatesB)
-		Expect(result).To(BeFalse(),
-			"isDrainConfigApplied should return false while AppsProvisioned "+
-				"is DrainConfigPending — broker has not confirmed the new secret")
+		candidates := []DrainingAddressInfo{{Address: "orders"}}
+		tracked, _ := reconciler.partitionByDrainStatus(appIdentity, candidates)
+		Expect(tracked).To(HaveLen(1), "entries are tracked from previous reconcile")
+		Expect(reconciler.isDrainConfigApplied()).To(BeFalse(),
+			"Jolokia blocked: broker hasn't confirmed the secret checksum yet")
 	})
 
-	It("no re-trigger when PendingEmpty entries are unchanged", Label(unitLabel), func() {
+	It("handles anycast address drain on delete with entry-level gating", Label(unitLabel), func() {
 		ns := "default"
-		identityA := AppIdentity(NewBrokerApp("app-a", ns).Build())
+		appName := "anycast-delete-app"
+		app := NewBrokerApp(appName, ns).Build()
+		appIdentity := AppIdentity(app)
+
+		By("reconcile 1: address newly detected — fresh, Jolokia skipped")
+		reconciler := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
+		candidates := []DrainingAddressInfo{{Address: "orders"}}
+		tracked, fresh := reconciler.partitionByDrainStatus(appIdentity, candidates)
+		Expect(tracked).To(BeEmpty())
+		Expect(fresh).To(HaveLen(1))
+
+		By("reconcile 2: address tracked — Jolokia proceeds")
+		reconciler.instance.Status.PendingEmpty = []broker.PendingEmptyAddressStatus{
+			{App: appIdentity, Messages: map[string]string{"orders": "3"}},
+		}
+		tracked2, fresh2 := reconciler.partitionByDrainStatus(appIdentity, candidates)
+		Expect(tracked2).To(HaveLen(1))
+		Expect(fresh2).To(BeEmpty())
+	})
+
+	It("handles mixed tracked and fresh addresses for the same app", Label(unitLabel), func() {
+		ns := "default"
+		appName := "mixed-app"
+		app := NewBrokerApp(appName, ns).Build()
+		appIdentity := AppIdentity(app)
 
 		reconciler := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
 		reconciler.instance.Status.PendingEmpty = []broker.PendingEmptyAddressStatus{
-			{App: identityA, Messages: map[string]string{"notifications": "5"}},
+			{App: appIdentity, Messages: map[string]string{"orders": "5"}},
 		}
-		meta.SetStatusCondition(&reconciler.instance.Status.Conditions, metav1.Condition{
-			Type:   broker.AppsProvisionedConditionType,
-			Status: metav1.ConditionTrue,
-			Reason: broker.AppsProvisionedConditionSyncedReason,
-		})
-
-		reconciler.status.PendingEmpty = []broker.PendingEmptyAddressStatus{
-			{App: identityA, Messages: map[string]string{"notifications": "3"}},
-		}
-
-		condition := metav1.Condition{
-			Type:   broker.AppsProvisionedConditionType,
-			Status: metav1.ConditionTrue,
-			Reason: broker.AppsProvisionedConditionSyncedReason,
-		}
-		reconciler.applyDrainProvisionedTransition(&condition)
-
-		Expect(condition.Status).To(Equal(metav1.ConditionTrue),
-			"should not re-trigger DrainConfigPending when same addresses are draining "+
-				"with only count changes — no config update needed")
-	})
-
-	It("isDrainConfigApplied correctly gates on per-candidate PendingDrainConfig for first detection", Label(unitLabel), func() {
-		ns := "default"
-
-		By("first detection: PendingDrainConfig=true protects correctly")
-		reconciler := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
-		meta.SetStatusCondition(&reconciler.instance.Status.Conditions, metav1.Condition{
-			Type:   broker.AppsProvisionedConditionType,
-			Status: metav1.ConditionTrue,
-			Reason: broker.AppsProvisionedConditionSyncedReason,
-		})
 
 		candidates := []DrainingAddressInfo{
-			{Address: "alerts", PendingDrainConfig: true},
+			{Address: "orders"},
+			{Address: "shipments"},
 		}
-		Expect(reconciler.isDrainConfigApplied(candidates)).To(BeFalse(),
-			"PendingDrainConfig=true should block isDrainConfigApplied regardless of condition")
+		tracked, fresh := reconciler.partitionByDrainStatus(appIdentity, candidates)
+		Expect(tracked).To(HaveLen(1), "orders was previously tracked")
+		Expect(tracked[0].Address).To(Equal("orders"))
+		Expect(fresh).To(HaveLen(1), "shipments is newly detected")
+		Expect(fresh[0].Address).To(Equal("shipments"))
+	})
+
+	It("returns empty slices for empty candidates", Label(unitLabel), func() {
+		ns := "default"
+		reconciler := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
+		reconciler.instance.Status.PendingEmpty = []broker.PendingEmptyAddressStatus{
+			{App: "default/app-a", Messages: map[string]string{"orders": "5"}},
+		}
+
+		tracked, fresh := reconciler.partitionByDrainStatus("default/app-a", nil)
+		Expect(tracked).To(BeEmpty())
+		Expect(fresh).To(BeEmpty())
+	})
+
+	It("does not leak entries from a different app's PendingEmpty", Label(unitLabel), func() {
+		ns := "default"
+		identityA := AppIdentity(NewBrokerApp("app-a", ns).Build())
+		identityB := AppIdentity(NewBrokerApp("app-b", ns).Build())
+
+		reconciler := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
+		reconciler.instance.Status.PendingEmpty = []broker.PendingEmptyAddressStatus{
+			{App: identityB, Messages: map[string]string{"orders": "5"}},
+		}
+
+		candidates := []DrainingAddressInfo{{Address: "orders"}}
+		tracked, fresh := reconciler.partitionByDrainStatus(identityA, candidates)
+		Expect(tracked).To(BeEmpty(), "app-B's entries must not make app-A's candidate appear tracked")
+		Expect(fresh).To(HaveLen(1))
+	})
+
+	It("treats candidate as fresh when only some subscriptions are tracked", Label(unitLabel), func() {
+		ns := "default"
+		identity := AppIdentity(NewBrokerApp("app-a", ns).Build())
+
+		reconciler := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
+		reconciler.instance.Status.PendingEmpty = []broker.PendingEmptyAddressStatus{
+			{App: identity, Messages: map[string]string{"events::sub-a.events": "5"}},
+		}
+
+		candidates := []DrainingAddressInfo{
+			{Address: "events", Subscriptions: []string{"sub-a.events", "sub-b.events"}},
+		}
+		tracked, fresh := reconciler.partitionByDrainStatus(identity, candidates)
+		Expect(tracked).To(BeEmpty(),
+			"sub-b is new — the whole candidate must be deferred to avoid premature Jolokia check")
+		Expect(fresh).To(HaveLen(1))
+	})
+
+	It("multi-app: each app partitions independently", Label(unitLabel), func() {
+		ns := "default"
+		identityA := AppIdentity(NewBrokerApp("app-a", ns).Build())
+		identityB := AppIdentity(NewBrokerApp("app-b", ns).Build())
+
+		reconciler := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
+		reconciler.instance.Status.PendingEmpty = []broker.PendingEmptyAddressStatus{
+			{App: identityA, Messages: map[string]string{"orders": "5"}},
+			{App: identityB, Messages: map[string]string{"alerts": "3"}},
+		}
+
+		candidatesA := []DrainingAddressInfo{{Address: "orders"}, {Address: "shipments"}}
+		trackedA, freshA := reconciler.partitionByDrainStatus(identityA, candidatesA)
+		Expect(trackedA).To(HaveLen(1))
+		Expect(trackedA[0].Address).To(Equal("orders"))
+		Expect(freshA).To(HaveLen(1))
+		Expect(freshA[0].Address).To(Equal("shipments"))
+
+		candidatesB := []DrainingAddressInfo{{Address: "alerts"}, {Address: "events"}}
+		trackedB, freshB := reconciler.partitionByDrainStatus(identityB, candidatesB)
+		Expect(trackedB).To(HaveLen(1))
+		Expect(trackedB[0].Address).To(Equal("alerts"))
+		Expect(freshB).To(HaveLen(1))
+		Expect(freshB[0].Address).To(Equal("events"))
+	})
+})
+
+var _ = Describe("processAddressDrain branch coverage", Label(unitLabel), func() {
+
+	It("detects no drain candidates for deleted app with empty old secret", Label(unitLabel), func() {
+		ns := "default"
+		appName := "deleted-no-drain-app"
+
+		app := NewBrokerApp(appName, ns).Build()
+		now := metav1.Now()
+		app.DeletionTimestamp = &now
+		app.Finalizers = []string{broker.AddressesPendingEmptyFinalizer}
+
+		reconciler := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
+		reconciler.status.ProvisionedApps = []string{AppIdentityWithGeneration(app)}
+
+		tracker := newAddressTracker()
+		oldSecretData := map[string][]byte{}
+
+		candidates, err := reconciler.detectDrainingAddresses(app, tracker, oldSecretData)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(candidates).To(BeEmpty(),
+			"empty old secret should produce no drain candidates")
+	})
+
+	It("skips Jolokia entirely when isDrainConfigApplied is false even for tracked entries", Label(unitLabel), func() {
+		ns := "default"
+		appName := "config-not-applied-app"
+
+		app := NewBrokerApp(appName, ns).
+			WithAddresses(NewAddressType("orders").Build()).
+			WithProducerOf(NewAddressRef("orders").Build()).
+			Build()
+
+		reconciler := BrokerServiceInstanceReconcilerForTestWithInstance(ns, "test-service")
+		reconciler.status.ProvisionedApps = []string{AppIdentityWithGeneration(app)}
+		reconciler.instance.Status.PendingEmpty = []broker.PendingEmptyAddressStatus{
+			{App: AppIdentity(app), Messages: map[string]string{"notifications": "5"}},
+		}
+		meta.SetStatusCondition(&reconciler.instance.Status.Conditions, metav1.Condition{
+			Type:   broker.AppsProvisionedConditionType,
+			Status: metav1.ConditionFalse,
+			Reason: broker.AppsProvisionedConditionWaitingReason,
+		})
+		Expect(reconciler.Client.Create(context.TODO(), app)).To(Succeed())
+
+		appIdentity := AppIdentity(app)
+		oldCaps := &brokerproperties.CapabilitiesJSON{
+			AddressConfigurations: map[string]*brokerproperties.AddressConfiguration{
+				"orders":        {RoutingTypes: brokerproperties.RoutingTypeAnycast},
+				"notifications": {RoutingTypes: brokerproperties.RoutingTypeAnycast},
+			},
+		}
+		data, err := json.Marshal(oldCaps)
+		Expect(err).NotTo(HaveOccurred())
+		capKey := AppIdentityPrefixed(app, "capabilities.json")
+
+		tracker, buildErr := reconciler.buildAddressTracker(app)
+		Expect(buildErr).NotTo(HaveOccurred())
+
+		skip, drainErr := reconciler.processAddressDrain(app, tracker, map[string][]byte{capKey: data})
+		Expect(drainErr).NotTo(HaveOccurred())
+		Expect(skip).To(BeFalse())
+
+		Expect(reconciler.status.PendingEmpty).NotTo(BeEmpty(),
+			"drain candidates should be recorded in PendingEmpty")
+		found := false
+		for _, pe := range reconciler.status.PendingEmpty {
+			if pe.App == appIdentity {
+				Expect(pe.Messages).To(HaveKey("notifications"),
+					"notifications should be tracked as pending empty")
+				found = true
+			}
+		}
+		Expect(found).To(BeTrue())
 	})
 })
