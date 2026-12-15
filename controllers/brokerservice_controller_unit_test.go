@@ -817,7 +817,7 @@ var _ = Describe("brokerservice controller unit", Label(unitLabel), func() {
 		brokerCr := &v1beta2.Broker{}
 		Expect(cl.Get(context.TODO(), types.NamespacedName{Name: BrokerCRName(req.Name), Namespace: req.Namespace}, brokerCr)).To(Succeed())
 
-		Expect(brokerCr.Spec.ExtraMounts.Secrets).To(ContainElements(svcName+"-control-plane-bp", common.GetOperandCertSecretName(brokerCr, cl, logr.Discard()), "op_ca"))
+		Expect(brokerCr.Spec.ExtraMounts.Secrets).To(ContainElements(svcName+"-control-plane-bp", common.GetOperandCertSecretName(), "op_ca"))
 		Expect(brokerCr.Spec.LivenessProbe).NotTo(BeNil())
 		Expect(brokerCr.Spec.LivenessProbe.Exec.Command[2]).To(ContainSubstring("/jolokia/read/"))
 
@@ -2012,12 +2012,12 @@ var _ = Describe("brokerservice controller unit", Label(unitLabel), func() {
 			err = cl.Get(context.TODO(), types.NamespacedName{Name: svcName, Namespace: ns}, k8sSvc)
 			Expect(err).NotTo(HaveOccurred())
 
-			Expect(k8sSvc.Spec.ClusterIP).To(Equal(corev1.ClusterIPNone), "data-plane service should be headless")
+			Expect(k8sSvc.Spec.ClusterIP).NotTo(Equal(corev1.ClusterIPNone), "data-plane service should not be headless")
 			Expect(k8sSvc.Spec.Ports).To(HaveLen(1), "should have one port for the bound app")
 			Expect(k8sSvc.Spec.Ports[0].Port).To(Equal(int32(61616)))
 			Expect(k8sSvc.Spec.Ports[0].Name).To(Equal("tcp-61616"))
 			Expect(k8sSvc.Labels).NotTo(HaveKey(selectors.LabelAppKubernetesName),
-				"headless service must not carry app.kubernetes.io/name")
+				"data-plane service must not carry app.kubernetes.io/name")
 		})
 	})
 

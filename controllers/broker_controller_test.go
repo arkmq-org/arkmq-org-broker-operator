@@ -649,7 +649,7 @@ var _ = Describe("minimal", Label("bsvc"), func() {
 // renders for its own, mounted the way the docs describe
 func mountControlPlane(ctx context.Context, crd *v1beta2.Broker) *corev1.Secret {
 	secretName := crd.Name + "-control-plane-bp"
-	operandCertSecretName := common.GetOperandCertSecretName(crd, k8sClient, logr.Discard())
+	operandCertSecretName := common.GetOperandCertSecretName()
 	caSecretName := common.GetOperatorCASecretName()
 
 	var data map[string][]byte

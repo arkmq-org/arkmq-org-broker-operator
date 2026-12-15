@@ -166,7 +166,7 @@ var _ = Describe("brokerservice missing certificate conditions", Label(unitLabel
 			Expect(validCond.Status).To(Equal(metav1.ConditionFalse),
 				"Valid should be False when operand cert is missing")
 			Expect(validCond.Reason).To(Equal(v1beta2.DeployedConditionMissingCertReason))
-			Expect(validCond.Message).To(ContainSubstring("broker-cert"))
+			Expect(validCond.Message).To(ContainSubstring("arkmq-org-broker-control-plane-cert"))
 
 			deployedCond := meta.FindStatusCondition(updatedSvc.Status.Conditions, v1beta2.DeployedConditionType)
 			Expect(deployedCond).To(BeNil(), "Deployed should not be set on first reconcile with error")
