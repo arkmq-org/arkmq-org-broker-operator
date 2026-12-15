@@ -200,7 +200,7 @@ func (reconciler *BrokerClusterReconcilerImpl) Process(customResource *v1beta2.B
 	}
 
 	if common.BrokerNetworkPolicyEnabled() {
-		reconciler.applyNetworkPolicy(customResource)
+		reconciler.applyNetworkPolicy(customResource, namer)
 	}
 
 	// mods to env var values sourced from secrets are not detected by process resources
@@ -553,7 +553,7 @@ func (reconciler *BrokerClusterReconcilerImpl) applyPodDisruptionBudget(customRe
 	reconciler.trackDesired(desired)
 }
 
-func (reconciler *BrokerClusterReconcilerImpl) applyNetworkPolicy(customResource *v1beta2.BrokerCluster) {
+func (reconciler *BrokerClusterReconcilerImpl) applyNetworkPolicy(customResource *v1beta2.BrokerCluster, namer common.Namers) {
 	netpolType := reflect.TypeOf(netv1.NetworkPolicy{})
 	existing := reconciler.cloneOfDeployed(netpolType, customResource.Name+"-netpol")
 
@@ -567,7 +567,7 @@ func (reconciler *BrokerClusterReconcilerImpl) applyNetworkPolicy(customResource
 	for _, a := range customResource.Spec.Acceptors {
 		acceptorPorts = append(acceptorPorts, a.Port)
 	}
-	desired := networkpolicies.NewNetworkPolicy(existingNP, customResource.Name, customResource.Namespace, restricted, acceptorPorts)
+	desired := networkpolicies.NewNetworkPolicy(existingNP, customResource.Name, customResource.Namespace, namer.LabelBuilder.Labels(), restricted, acceptorPorts)
 
 	reconciler.trackDesired(desired)
 }

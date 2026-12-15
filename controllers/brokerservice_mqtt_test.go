@@ -183,7 +183,7 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
 			acceptorIngressHost := serviceName + "-" + defaultNamespace + "." + defaultTestIngressDomain
-			acceptorIngress := ingresses.NewIngressForCRWithSSL(nil, types.NamespacedName{Namespace: defaultNamespace, Name: serviceName + "-acc"}, nil, serviceName, "61616", true, defaultTestIngressDomain, acceptorIngressHost, isOpenshift)
+			acceptorIngress := ingresses.NewIngress(nil, types.NamespacedName{Namespace: defaultNamespace, Name: serviceName + "-acc"}, nil, serviceName, "61616", true, defaultTestIngressDomain, acceptorIngressHost, isOpenshift)
 			Expect(k8sClient.Create(ctx, acceptorIngress)).Should(Succeed())
 
 			sharedOperandCertNameSecret, err := secrets.RetriveSecret(types.NamespacedName{Namespace: defaultNamespace, Name: sharedOperandCertName}, make(map[string]string), k8sClient)
@@ -493,13 +493,13 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 			Expect(alphaPort).ShouldNot(Equal(betaPort), "port collision: both apps got the same port")
 
 			By("creating per-app acceptor services + ingresses")
-			alphaAccIng := ingresses.NewIngressForCRWithSSL(nil,
+			alphaAccIng := ingresses.NewIngress(nil,
 				types.NamespacedName{Namespace: defaultNamespace, Name: serviceName + "-acc-alpha"},
 				nil, serviceName, fmt.Sprintf("%d", alphaPort), true,
 				defaultTestIngressDomain, alphaIngressHost, isOpenshift)
 			Expect(k8sClient.Create(ctx, alphaAccIng)).Should(Succeed())
 
-			betaAccIng := ingresses.NewIngressForCRWithSSL(nil,
+			betaAccIng := ingresses.NewIngress(nil,
 				types.NamespacedName{Namespace: defaultNamespace, Name: serviceName + "-acc-beta"},
 				nil, serviceName, fmt.Sprintf("%d", betaPort), true,
 				defaultTestIngressDomain, betaIngressHost, isOpenshift)

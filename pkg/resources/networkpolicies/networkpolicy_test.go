@@ -10,11 +10,19 @@ import (
 
 var _ = Describe("NetworkPolicy", func() {
 
+	clusterLabels := func(name string) map[string]string {
+		return map[string]string{"ActiveMQArtemis": name}
+	}
+
+	brokerLabels := func(name string) map[string]string {
+		return map[string]string{"app.kubernetes.io/name": "broker", "app.kubernetes.io/instance": name}
+	}
+
 	Describe("NewNetworkPolicy", func() {
 
 		Context("with no acceptors and non-restricted mode", func() {
-			It("sets metadata and selector correctly", func() {
-				netpol := NewNetworkPolicy(nil, "my-broker", "test-ns", false, nil)
+			It("sets metadata and selector correctly for cluster labels", func() {
+				netpol := NewNetworkPolicy(nil, "my-broker", "test-ns", clusterLabels("my-broker"), false, nil)
 
 				Expect(netpol.Name).To(Equal("my-broker-netpol"))
 				Expect(netpol.Namespace).To(Equal("test-ns"))
@@ -29,22 +37,29 @@ var _ = Describe("NetworkPolicy", func() {
 				Expect(ports).To(BeEmpty(), "no ports without acceptors in non-restricted mode")
 			})
 
+			It("sets selector correctly for broker labels", func() {
+				netpol := NewNetworkPolicy(nil, "my-broker", "test-ns", brokerLabels("my-broker"), false, nil)
+
+				Expect(netpol.Spec.PodSelector.MatchLabels).To(HaveKeyWithValue("app.kubernetes.io/instance", "my-broker"))
+				Expect(netpol.Spec.PodSelector.MatchLabels).To(HaveKeyWithValue("app.kubernetes.io/name", "broker"))
+			})
+
 			It("produces deny-all with empty ingress rules", func() {
-				netpol := NewNetworkPolicy(nil, "my-broker", "test-ns", false, nil)
+				netpol := NewNetworkPolicy(nil, "my-broker", "test-ns", clusterLabels("my-broker"), false, nil)
 
 				Expect(netpol.Spec.Ingress).To(BeEmpty(), "no ingress rules means deny-all, not allow-all")
 			})
 		})
 
 		It("does not include egress rules", func() {
-			netpol := NewNetworkPolicy(nil, "broker", "ns", false, nil)
+			netpol := NewNetworkPolicy(nil, "broker", "ns", clusterLabels("broker"), false, nil)
 
 			Expect(netpol.Spec.Egress).To(BeEmpty(), "no egress rules — ingress-only policy")
 			Expect(netpol.Spec.PolicyTypes).NotTo(ContainElement(netv1.PolicyTypeEgress))
 		})
 
 		It("includes declared acceptor ports", func() {
-			netpol := NewNetworkPolicy(nil, "broker", "ns", false, []int32{5672, 1883})
+			netpol := NewNetworkPolicy(nil, "broker", "ns", clusterLabels("broker"), false, []int32{5672, 1883})
 			ports := collectPorts(netpol)
 
 			Expect(ports).To(ContainElement(int32(5672)))
@@ -53,7 +68,7 @@ var _ = Describe("NetworkPolicy", func() {
 		})
 
 		It("deduplicates ports", func() {
-			netpol := NewNetworkPolicy(nil, "broker", "ns", false, []int32{5672, 5672})
+			netpol := NewNetworkPolicy(nil, "broker", "ns", clusterLabels("broker"), false, []int32{5672, 5672})
 			ports := collectPorts(netpol)
 
 			Expect(ports).To(HaveLen(1), "duplicate acceptor port should appear exactly once")
@@ -62,7 +77,7 @@ var _ = Describe("NetworkPolicy", func() {
 
 		Context("in restricted mode", func() {
 			It("includes only jolokia and prometheus ports", func() {
-				netpol := NewNetworkPolicy(nil, "broker", "ns", true, nil)
+				netpol := NewNetworkPolicy(nil, "broker", "ns", clusterLabels("broker"), true, nil)
 				ports := collectPorts(netpol)
 
 				Expect(ports).To(ContainElement(int32(8778)), "jolokia agent")
@@ -74,7 +89,7 @@ var _ = Describe("NetworkPolicy", func() {
 			})
 
 			It("adds extra ports alongside restricted base ports", func() {
-				netpol := NewNetworkPolicy(nil, "broker", "ns", true, []int32{5672, 1883})
+				netpol := NewNetworkPolicy(nil, "broker", "ns", clusterLabels("broker"), true, []int32{5672, 1883})
 				ports := collectPorts(netpol)
 
 				Expect(ports).To(ContainElement(int32(8778)), "jolokia base port")
@@ -95,7 +110,7 @@ var _ = Describe("NetworkPolicy", func() {
 				},
 			}
 
-			netpol := NewNetworkPolicy(existing, "broker", "ns", false, nil)
+			netpol := NewNetworkPolicy(existing, "broker", "ns", clusterLabels("broker"), false, nil)
 
 			Expect(netpol.ResourceVersion).To(Equal("12345"), "should preserve existing resource version")
 			Expect(netpol.Spec.PodSelector.MatchLabels).To(HaveKeyWithValue("ActiveMQArtemis", "broker"))
@@ -104,7 +119,7 @@ var _ = Describe("NetworkPolicy", func() {
 
 	Describe("BuildNetworkPolicySpec", func() {
 		It("builds restricted spec with extra ports", func() {
-			spec := BuildNetworkPolicySpec("my-svc", true, []int32{61617, 61618})
+			spec := BuildNetworkPolicySpec(clusterLabels("my-svc"), true, []int32{61617, 61618})
 
 			var ports []int32
 			for _, rule := range spec.Ingress {
