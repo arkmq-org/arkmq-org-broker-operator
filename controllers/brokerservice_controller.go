@@ -642,6 +642,19 @@ func (reconciler *BrokerServiceInstanceReconciler) resolveAppsProvisioned(deploy
 	}
 }
 
+func (reconciler *BrokerServiceInstanceReconciler) annotateDrainProgress(condition *metav1.Condition) {
+	apps := make([]string, 0, len(reconciler.status.PendingEmpty))
+	for _, pe := range reconciler.status.PendingEmpty {
+		apps = append(apps, pe.App)
+	}
+	drainMsg := fmt.Sprintf("addresses pending empty for: %s", strings.Join(apps, ", "))
+	if condition.Message == "" {
+		condition.Message = drainMsg
+	} else {
+		condition.Message = condition.Message + "; " + drainMsg
+	}
+}
+
 func (reconciler *BrokerServiceInstanceReconciler) setReadyCondition(generation int64) {
 	condition := metav1.Condition{
 		Type:               broker.ReadyConditionType,
@@ -710,9 +723,12 @@ func (reconciler *BrokerServiceInstanceReconciler) processStatus(reconcilerError
 				deployedCondition.Message = fmt.Sprintf("awaiting deployed condition, broker status %v", deployed.Status)
 			}
 			reconciler.resolveAppsProvisioned(deployed, &appsProvisionedCondition)
-			reconciler.applyDrainProvisionedTransition(&appsProvisionedCondition)
 		} else {
 			appsProvisionedCondition.Message = "broker not found"
+		}
+
+		if len(reconciler.status.PendingEmpty) > 0 {
+			reconciler.annotateDrainProgress(&appsProvisionedCondition)
 		}
 
 		meta.SetStatusCondition(&reconciler.status.Conditions, deployedCondition)
@@ -1104,17 +1120,29 @@ func (reconciler *BrokerServiceInstanceReconciler) processAddressDrain(app *brok
 	if err != nil {
 		return false, err
 	}
+	role := AppIdentity(app)
 	if len(pendingAddresses) > 0 {
-		if reconciler.isDrainConfigApplied(pendingAddresses) {
-			pendingAddresses = reconciler.removeFullyDrained(app, pendingAddresses)
+		if !reconciler.isDrainConfigApplied() {
+			reconciler.log.V(1).Info("Drain detected, waiting for config to be applied by broker",
+				"app", app.Name, "candidates", len(pendingAddresses))
+		} else {
+			tracked, fresh := reconciler.partitionByDrainStatus(role, pendingAddresses)
+			if len(fresh) > 0 {
+				reconciler.log.V(1).Info("New drain entries detected, deferring Jolokia check until config is applied",
+					"app", app.Name, "fresh", len(fresh), "tracked", len(tracked))
+			}
+			if len(tracked) > 0 {
+				tracked = reconciler.removeFullyDrained(app, tracked)
+			}
+			pendingAddresses = pendingAddresses[:0]
+			pendingAddresses = append(pendingAddresses, tracked...)
+			pendingAddresses = append(pendingAddresses, fresh...)
 		}
 	}
 	if len(pendingAddresses) > 0 {
-		role := AppIdentity(app)
 		reconciler.applyDrainingAddresses(role, pendingAddresses, tracker)
 		reconciler.status.PendingEmpty = append(reconciler.status.PendingEmpty,
 			buildPendingEmptyStatus(role, pendingAddresses))
-		reconciler.log.V(2).Info("Pending empty", "Status", reconciler.status.PendingEmpty)
 		return false, nil
 	}
 
@@ -1795,6 +1823,44 @@ func (reconciler *BrokerServiceInstanceReconciler) appCertCN(app *broker.BrokerA
 	return subject.CommonName, nil
 }
 
+// partitionByDrainStatus splits candidates into those already tracked in
+// PendingEmpty from a previous reconcile (safe to check via Jolokia) and
+// those newly detected this reconcile (skip Jolokia until the config is
+// pushed and confirmed by the sidecar).
+func (reconciler *BrokerServiceInstanceReconciler) partitionByDrainStatus(appIdentity string, candidates []DrainingAddressInfo) (tracked, fresh []DrainingAddressInfo) {
+	prev := make(map[string]bool)
+	for _, pe := range reconciler.instance.Status.PendingEmpty {
+		if pe.App == appIdentity {
+			for key := range pe.Messages {
+				prev[key] = true
+			}
+		}
+	}
+	if len(prev) == 0 {
+		return nil, candidates
+	}
+	for _, c := range candidates {
+		if reconciler.allEntriesTracked(c, prev) {
+			tracked = append(tracked, c)
+		} else {
+			fresh = append(fresh, c)
+		}
+	}
+	return
+}
+
+func (reconciler *BrokerServiceInstanceReconciler) allEntriesTracked(c DrainingAddressInfo, prev map[string]bool) bool {
+	if len(c.Subscriptions) > 0 {
+		for _, sub := range c.Subscriptions {
+			if !prev[c.Address+FQQNSeparator+sub] {
+				return false
+			}
+		}
+		return true
+	}
+	return prev[c.Address]
+}
+
 func (reconciler *BrokerServiceInstanceReconciler) wasAppEverProvisioned(app *broker.BrokerApp) bool {
 	prefix := AppIdentityPrefix(app)
 	for _, pa := range reconciler.status.ProvisionedApps {
@@ -1805,31 +1871,10 @@ func (reconciler *BrokerServiceInstanceReconciler) wasAppEverProvisioned(app *br
 	return false
 }
 
-// isSubscriptionDrainProvisioned checks whether the enabled=false config for
-// removed subscriptions has been deployed by verifying the subscription FQQNs
-// are already tracked in the instance's PendingEmpty status from a previous
-// reconcile. The AppsProvisioned condition (which compares the secret resource
-// version with the broker's applied version) then gates the Jolokia check.
-func (reconciler *BrokerServiceInstanceReconciler) isSubscriptionDrainProvisioned(appIdentity string, addressName string, subscriptions []string) bool {
-	for _, pe := range reconciler.instance.Status.PendingEmpty {
-		if pe.App == appIdentity {
-			for _, sub := range subscriptions {
-				fqqn := addressName + FQQNSeparator + sub
-				if _, tracked := pe.Messages[fqqn]; !tracked {
-					return false
-				}
-			}
-			return true
-		}
-	}
-	return false
-}
-
 // detectDrainingAddresses compares the current spec addresses against the previously
 // deployed capabilities.json to find addresses or subscriptions that were removed.
-// Each candidate is annotated with PendingDrainConfig when the drain config change has
-// not yet been applied by the broker; the caller gates the Jolokia message-count
-// check on isDrainConfigApplied.
+// The caller gates the Jolokia message-count check on isDrainConfigApplied which
+// uses the AppsProvisioned condition to verify the broker has applied the latest config.
 func (reconciler *BrokerServiceInstanceReconciler) detectDrainingAddresses(app *broker.BrokerApp, currentTracker *AddressTracker, oldSecretData map[string][]byte) ([]DrainingAddressInfo, error) {
 	if !reconciler.wasAppEverProvisioned(app) {
 		return nil, nil
@@ -1893,11 +1938,6 @@ func (reconciler *BrokerServiceInstanceReconciler) buildDrainCandidate(
 		if perms, ok := addrRoles[consumerRole(appIdentity)]; ok && perms.Consume {
 			dai.WasConsumer = true
 		}
-		if !addressStillOwned {
-			if perms, ok := addrRoles[producerRole(appIdentity)]; ok && perms.Send {
-				dai.PendingDrainConfig = true
-			}
-		}
 	}
 
 	dai.Subscriptions = findRemovedSubscriptions(name, oldCfg, currentTracker)
@@ -1913,10 +1953,6 @@ func (reconciler *BrokerServiceInstanceReconciler) buildDrainCandidate(
 		}
 	} else {
 		dai.MessageCounts[dai.Address] = -1
-	}
-
-	if addressStillOwned && !reconciler.isSubscriptionDrainProvisioned(appIdentity, name, dai.Subscriptions) {
-		dai.PendingDrainConfig = true
 	}
 
 	return &dai
@@ -1952,76 +1988,15 @@ func findRemovedSubscriptions(name string, oldCfg *brokerproperties.AddressConfi
 	return removed
 }
 
-// applyDrainProvisionedTransition manages the AppsProvisioned condition as a
-// state machine during drain. The Reason field encodes the current state:
-//
-//	Synced (True)              → new drain detected   → DrainConfigPending (False)
-//	DrainConfigPending (False) → broker confirms       → Synced (True)
-//	WaitingForBroker (False)   → broker confirms       → Synced (True)
-//	BrokerNotReady (False)     → broker confirms       → Synced (True)
-//
-// The Synced → DrainConfigPending transition fires whenever the new
-// PendingEmpty contains drain entries that were not present in the previous
-// reconcile's PendingEmpty — a new app entering drain or an existing app
-// gaining additional addresses both require the broker to apply the updated
-// secret before Jolokia queries are safe.
-func (reconciler *BrokerServiceInstanceReconciler) applyDrainProvisionedTransition(condition *metav1.Condition) {
-	if len(reconciler.status.PendingEmpty) == 0 {
-		return
-	}
-	if condition.Status != metav1.ConditionTrue {
-		return
-	}
-	prev := meta.FindStatusCondition(reconciler.instance.Status.Conditions, broker.AppsProvisionedConditionType)
-	if prev == nil {
-		return
-	}
-	if prev.Reason == broker.AppsProvisionedConditionDrainPendingReason ||
-		prev.Reason == broker.AppsProvisionedConditionWaitingReason ||
-		prev.Reason == broker.AppsProvisionedConditionNotReadyReason {
-		return
-	}
-	if !reconciler.hasNewDrainEntries() {
-		return
-	}
-	condition.Status = metav1.ConditionFalse
-	condition.Reason = broker.AppsProvisionedConditionDrainPendingReason
-	condition.Message = "pending drain config verification"
-}
-
-func (reconciler *BrokerServiceInstanceReconciler) hasNewDrainEntries() bool {
-	oldByApp := make(map[string]map[string]bool, len(reconciler.instance.Status.PendingEmpty))
-	for _, pe := range reconciler.instance.Status.PendingEmpty {
-		addrs := make(map[string]bool, len(pe.Messages))
-		for addr := range pe.Messages {
-			addrs[addr] = true
-		}
-		oldByApp[pe.App] = addrs
-	}
-	for _, pe := range reconciler.status.PendingEmpty {
-		oldAddrs, exists := oldByApp[pe.App]
-		if !exists {
-			return true
-		}
-		for addr := range pe.Messages {
-			if !oldAddrs[addr] {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// isDrainConfigApplied returns true when no candidates are PendingDrainConfig (the
-// drain config has been pushed) AND the broker has applied that config. This
-// gates the Jolokia message-count check so we only query counts after message
-// flow has actually stopped on the broker.
-func (reconciler *BrokerServiceInstanceReconciler) isDrainConfigApplied(candidates []DrainingAddressInfo) bool {
-	for _, c := range candidates {
-		if c.PendingDrainConfig {
-			return false
-		}
-	}
+// isDrainConfigApplied returns true when the broker has applied the current
+// secret content. This gates the Jolokia message-count check so we only
+// query counts after the drain config (revoked permissions, disabled
+// subscriptions) has taken effect. The check uses AppsProvisioned from the
+// previous reconcile's persisted status; resolveAppsProvisioned sets it to
+// True once the secret data checksum matches what the sidecar reports.
+// On first detection, partitionByDrainStatus classifies new entries as
+// fresh, skipping the Jolokia check independently of this condition.
+func (reconciler *BrokerServiceInstanceReconciler) isDrainConfigApplied() bool {
 	appsProvisioned := meta.FindStatusCondition(reconciler.instance.Status.Conditions, broker.AppsProvisionedConditionType)
 	return appsProvisioned != nil && appsProvisioned.Status == metav1.ConditionTrue
 }
@@ -2041,10 +2016,11 @@ func (reconciler *BrokerServiceInstanceReconciler) removeFullyDrained(app *broke
 		if dr, checked := drainResults[candidate.Address]; checked && dr.drained {
 			reconciler.log.V(1).Info("Address drain complete", "app", app.Name, "address", candidate.Address)
 		} else {
-			reconciler.log.V(1).Info("Address drain in progress", "app", app.Name, "address", candidate.Address)
 			if checked {
 				candidate.MessageCounts = dr.messageCounts
 			}
+			reconciler.log.V(1).Info("Address drain in progress", "app", app.Name,
+				"address", candidate.Address, "messageCounts", candidate.MessageCounts)
 			undrained = append(undrained, candidate)
 		}
 	}
@@ -2052,12 +2028,11 @@ func (reconciler *BrokerServiceInstanceReconciler) removeFullyDrained(app *broke
 }
 
 type DrainingAddressInfo struct {
-	Address            string           `json:"address"`
-	Subscriptions      []string         `json:"subscriptions,omitempty"`
-	WasConsumer        bool             `json:"-"`
-	PendingDrainConfig bool             `json:"-"`
-	AddressStillOwned  bool             `json:"-"`
-	MessageCounts      map[string]int64 `json:"-"`
+	Address           string           `json:"address"`
+	Subscriptions     []string         `json:"subscriptions,omitempty"`
+	WasConsumer       bool             `json:"-"`
+	AddressStillOwned bool             `json:"-"`
+	MessageCounts     map[string]int64 `json:"-"`
 }
 
 type addressDrainResult struct {
@@ -2089,8 +2064,6 @@ func evaluateAddressDrainStatus(reqLogger logr.Logger, artemis *mgmt.Artemis, ad
 		reqLogger.V(1).Info("Pattern read for queue counts failed, marking all addresses as undrained", "error", err)
 	}
 
-	reqLogger.V(1).Info("queue counts", "json", queueCounts)
-
 	var queueCountMap map[string]int64
 	if err == nil {
 		queueCountMap = make(map[string]int64, len(queueCounts))
@@ -2103,7 +2076,6 @@ func evaluateAddressDrainStatus(reqLogger logr.Logger, artemis *mgmt.Artemis, ad
 	result := make(map[string]addressDrainResult, len(addresses))
 	for _, addr := range addresses {
 		result[addr.Address] = checkAddressDrained(addr, queueCountMap)
-		reqLogger.V(1).Info("Address drain status", "address", addr.Address, "drained", result[addr.Address].drained)
 	}
 	return result
 }
