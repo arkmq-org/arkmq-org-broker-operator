@@ -182,8 +182,22 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
-			acceptorIngressHost := serviceName + "-" + defaultNamespace + "." + defaultTestIngressDomain
-			acceptorIngress := ingresses.NewIngress(nil, types.NamespacedName{Namespace: defaultNamespace, Name: serviceName + "-acc"}, nil, serviceName, "61616", true, defaultTestIngressDomain, acceptorIngressHost, isOpenshift)
+			By("waiting for acceptor config to be applied by the broker")
+			serviceKey := types.NamespacedName{Name: serviceName, Namespace: defaultNamespace}
+			Eventually(func(g Gomega) {
+				svc := &broker.BrokerService{}
+				g.Expect(k8sClient.Get(ctx, serviceKey, svc)).Should(Succeed())
+				g.Expect(meta.IsStatusConditionTrue(svc.Status.Conditions, broker.AppsProvisionedConditionType)).Should(BeTrue())
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
+			Expect(k8sClient.Get(ctx, appKey, createdApp)).Should(Succeed())
+			Expect(createdApp.Status.Service).ShouldNot(BeNil())
+			appPort := createdApp.Status.Service.AssignedPort
+			Expect(appPort).ShouldNot(BeZero())
+
+			accIngressName := serviceName + "-acc"
+			acceptorIngressHost := accIngressName + "-" + defaultNamespace + "." + defaultTestIngressDomain
+			acceptorIngress := ingresses.NewIngress(nil, types.NamespacedName{Namespace: defaultNamespace, Name: accIngressName}, nil, serviceName, fmt.Sprintf("%d", appPort), true, defaultTestIngressDomain, acceptorIngressHost, isOpenshift)
 			Expect(k8sClient.Create(ctx, acceptorIngress)).Should(Succeed())
 
 			sharedOperandCertNameSecret, err := secrets.RetriveSecret(types.NamespacedName{Namespace: defaultNamespace, Name: sharedOperandCertName}, make(map[string]string), k8sClient)
@@ -198,8 +212,6 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 			clientKeyPair, err := tls.X509KeyPair(appCertNameSecret.Data["tls.crt"], appCertNameSecret.Data["tls.key"])
 			Expect(err).Should(BeNil())
 
-			time.Sleep(20 * time.Second)
-
 			tlsConfig := &tls.Config{RootCAs: certpool, Certificates: []tls.Certificate{clientKeyPair}, ServerName: acceptorIngressHost, InsecureSkipVerify: true}
 
 			serverURL, err := url.Parse("ssl://" + clusterIngressHost + ":443")
@@ -213,27 +225,31 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 				fmt.Printf("Received message: '%s' from topic: %s\n", p.Payload, p.Topic)
 			})
 
-			subscriber, err := autopaho.NewConnection(ctx, autopaho.ClientConfig{
-				ServerUrls: []*url.URL{serverURL},
-				TlsCfg:     tlsConfig,
-				KeepAlive:  30,
-				ClientConfig: paho.ClientConfig{
-					ClientID: "my-client",
-					Router:   subRouter,
-				},
-			})
-			Expect(err).Should(BeNil())
+			var subscriber *autopaho.ConnectionManager
+			Eventually(func(g Gomega) {
+				conn, connErr := autopaho.NewConnection(ctx, autopaho.ClientConfig{
+					ServerUrls: []*url.URL{serverURL},
+					TlsCfg:     tlsConfig,
+					KeepAlive:  30,
+					ClientConfig: paho.ClientConfig{
+						ClientID: "my-client",
+						Router:   subRouter,
+					},
+				})
+				g.Expect(connErr).Should(BeNil())
 
-			subConnectCtx, subConnectCancel := context.WithTimeout(ctx, existingClusterTimeout)
-			defer subConnectCancel()
-			Expect(subscriber.AwaitConnection(subConnectCtx)).Should(Succeed())
+				connCtx, connCancel := context.WithTimeout(ctx, 10*time.Second)
+				defer connCancel()
+				g.Expect(conn.AwaitConnection(connCtx)).Should(Succeed())
 
-			_, err = subscriber.Subscribe(ctx, &paho.Subscribe{
-				Subscriptions: []paho.SubscribeOptions{
-					{Topic: "mytopic", QoS: 1},
-				},
-			})
-			Expect(err).Should(BeNil())
+				_, subErr := conn.Subscribe(ctx, &paho.Subscribe{
+					Subscriptions: []paho.SubscribeOptions{
+						{Topic: "mytopic", QoS: 1},
+					},
+				})
+				g.Expect(subErr).Should(BeNil())
+				subscriber = conn
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
 			By("setting up publisher connection - expect publish to fail")
 			publisher, err := autopaho.NewConnection(ctx, autopaho.ClientConfig{
@@ -318,7 +334,7 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
 			By("scraping prometheus metrics")
-			serverName := common.BrokerFQDN(serviceName, defaultNamespace)
+			serverName := common.BrokerFQDN(BrokerCRName(serviceName), defaultNamespace)
 
 			Eventually(func(g Gomega) {
 				bodyStr := scrapeMetrics(g, serverName, operatorClientCert)

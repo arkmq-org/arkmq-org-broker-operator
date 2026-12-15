@@ -90,7 +90,6 @@ func NewIngress(existing *netv1.Ingress, namespacedName types.NamespacedName, la
 }
 
 func NewIngressForCRWithSSL(existing *netv1.Ingress, namespacedName types.NamespacedName, labels map[string]string, targetServiceName string, targetPortName string, sslEnabled bool, domain string, brokerHost string, isOpenshift bool) *netv1.Ingress {
-	desired := NewIngress(existing, namespacedName, labels, targetServiceName, targetPortName, sslEnabled, domain, brokerHost, isOpenshift)
-	desired.Name = targetServiceName + "-ing"
-	return desired
+	ingressNamespacedName := types.NamespacedName{Name: targetServiceName + "-ing", Namespace: namespacedName.Namespace}
+	return NewIngress(existing, ingressNamespacedName, labels, targetServiceName, targetPortName, sslEnabled, domain, brokerHost, isOpenshift)
 }

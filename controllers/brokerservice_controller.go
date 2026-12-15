@@ -389,7 +389,7 @@ func (reconciler *BrokerServiceInstanceReconciler) processBroker() (appPorts []i
 		desired.Spec.Image = *reconciler.instance.Spec.Image
 	}
 
-	operandCertSecretName := common.GetOperandCertSecretName(desired, reconciler.Client, reconciler.log)
+	operandCertSecretName := common.GetOperandCertSecretName()
 	caSecretName := common.GetOperatorCASecretName()
 
 	desired.Spec.ExtraMounts.Secrets = []string{
@@ -784,9 +784,7 @@ func (reconciler *BrokerServiceInstanceReconciler) processService(appPorts []int
 				Name:      reconciler.instance.Name,
 				Namespace: reconciler.instance.Namespace,
 			},
-			Spec: corev1.ServiceSpec{
-				ClusterIP: corev1.ClusterIPNone,
-			},
+			Spec: corev1.ServiceSpec{},
 		}
 	}
 
@@ -794,6 +792,10 @@ func (reconciler *BrokerServiceInstanceReconciler) processService(appPorts []int
 		selectors.LabelBrokerService: reconciler.instance.Name,
 	}
 	desired.Labels = serviceLabels(reconciler.instance)
+
+	if len(appPorts) == 0 {
+		return nil
+	}
 
 	sort.Slice(appPorts, func(i, j int) bool { return appPorts[i] < appPorts[j] })
 	ports := make([]corev1.ServicePort, 0, len(appPorts))
@@ -808,9 +810,9 @@ func (reconciler *BrokerServiceInstanceReconciler) processService(appPorts []int
 	return nil
 }
 
-// serviceLabels for the BrokerService's headless service. Omits app.kubernetes.io/name
+// serviceLabels for the BrokerService's data-plane service. Omits app.kubernetes.io/name
 // so the ServiceMonitor (which selects on name + broker-service) targets the
-// Broker controller's per-broker services, not this load-balancing service.
+// Broker controller's per-broker services, not this data-plane service.
 func serviceLabels(instance *broker.BrokerService) map[string]string {
 	return map[string]string{
 		selectors.LabelAppKubernetesInstance:  instance.Name,

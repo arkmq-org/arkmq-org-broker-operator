@@ -953,37 +953,19 @@ deployment.apps/arkmq-org-broker-controller-manager condition met
 
 ### Platform Certificates
 
-Each BrokerService needs a broker certificate, and Prometheus needs a client certificate to scrape the broker's metrics endpoint.
+All BrokerServices in a namespace share a single broker certificate for control-plane mTLS (jolokia, metrics). Prometheus needs its own client certificate to scrape the broker's metrics endpoint.
 
 ```bash {"stage":"pki", "label":"create platform certs", "runtime":"bash"}
 kubectl apply -f - <<'EOF'
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: core-prd-broker-cert
+  name: arkmq-org-broker-control-plane-cert
   namespace: acme-platform
 spec:
-  secretName: core-prd-broker-cert
-  commonName: core-prd
+  secretName: arkmq-org-broker-control-plane-cert
+  commonName: broker
   dnsNames:
-  - core-prd
-  - core-prd.acme-platform.svc.cluster.local
-  - '*.acme-platform.svc.cluster.local'
-  issuerRef:
-    name: broker-ca-issuer
-    kind: ClusterIssuer
----
-apiVersion: cert-manager.io/v1
-kind: Certificate
-metadata:
-  name: core-sim-broker-cert
-  namespace: acme-platform
-spec:
-  secretName: core-sim-broker-cert
-  commonName: core-sim
-  dnsNames:
-  - core-sim
-  - core-sim.acme-platform.svc.cluster.local
   - '*.acme-platform.svc.cluster.local'
   issuerRef:
     name: broker-ca-issuer
@@ -1003,18 +985,16 @@ spec:
 EOF
 ```
 ```shell markdown_runner
-certificate.cert-manager.io/core-prd-broker-cert created
-certificate.cert-manager.io/core-sim-broker-cert created
+certificate.cert-manager.io/arkmq-org-broker-control-plane-cert created
 certificate.cert-manager.io/prometheus-cert created
 ```
 
 ```bash {"stage":"pki", "label":"wait for platform certs", "runtime":"bash"}
-kubectl wait certificate core-prd-broker-cert core-sim-broker-cert prometheus-cert \
+kubectl wait certificate arkmq-org-broker-control-plane-cert prometheus-cert \
   -n acme-platform --for=condition=Ready --timeout=300s
 ```
 ```shell markdown_runner
-certificate.cert-manager.io/core-prd-broker-cert condition met
-certificate.cert-manager.io/core-sim-broker-cert condition met
+certificate.cert-manager.io/arkmq-org-broker-control-plane-cert condition met
 certificate.cert-manager.io/prometheus-cert condition met
 ```
 
@@ -3326,9 +3306,9 @@ for ns in acme-enroll acme-ident acme-notify acme-ident-sim; do
 done
 test "$(curl -s -o /dev/null -w '%{http_code}' --cacert "${ACME_CA}" -H "Authorization: Bearer ${TOKEN}" -G "${TENANCY_URL}/api/v1/query" -H "X-Namespace: acme-platform" --data-urlencode 'query=sum(container_memory_working_set_bytes{pod=~"core-prd-0-.*",container=""})' )" = 200
 echo "platform -> acme-platform (broker memory): 200"
-test "$(curl -s --cacert "${ACME_CA}" -H "Authorization: Bearer ${TOKEN}" -G "${TENANCY_URL}/api/v1/query" -H "X-Namespace: acme-enroll" --data-urlencode 'query=max by (broker) (broker_address_message_count{queue="IDENT.REQUEST"})'  | jq -r '.data.result[0].metric.broker')" = core-prd
-test "$(curl -s --cacert "${ACME_CA}" -H "Authorization: Bearer ${TOKEN}" -G "${TENANCY_URL}/api/v1/query" -H "X-Namespace: acme-ident-sim" --data-urlencode 'query=max by (broker) (broker_address_message_count{queue="IDENT.REQUEST"})'  | jq -r '.data.result[0].metric.broker')" = core-sim
-echo "IDENT.REQUEST: acme-enroll's copy is on core-prd, acme-ident-sim's on core-sim"
+test "$(curl -s --cacert "${ACME_CA}" -H "Authorization: Bearer ${TOKEN}" -G "${TENANCY_URL}/api/v1/query" -H "X-Namespace: acme-enroll" --data-urlencode 'query=max by (broker) (broker_address_message_count{queue="IDENT.REQUEST"})'  | jq -r '.data.result[0].metric.broker')" = core-prd-0
+test "$(curl -s --cacert "${ACME_CA}" -H "Authorization: Bearer ${TOKEN}" -G "${TENANCY_URL}/api/v1/query" -H "X-Namespace: acme-ident-sim" --data-urlencode 'query=max by (broker) (broker_address_message_count{queue="IDENT.REQUEST"})'  | jq -r '.data.result[0].metric.broker')" = core-sim-0
+echo "IDENT.REQUEST: acme-enroll's copy is on core-prd-0, acme-ident-sim's on core-sim-0"
 ```
 ```shell markdown_runner
 platform -> acme-enroll: 2 app(s)
@@ -3336,7 +3316,7 @@ platform -> acme-ident: 1 app(s)
 platform -> acme-notify: 1 app(s)
 platform -> acme-ident-sim: 2 app(s)
 platform -> acme-platform (broker memory): 200
-IDENT.REQUEST: acme-enroll's copy is on core-prd, acme-ident-sim's on core-sim
+IDENT.REQUEST: acme-enroll's copy is on core-prd-0, acme-ident-sim's on core-sim-0
 ```
 
 Through Grafana, the same user is an `Admin` because the login mapped its username to that role, every team's datasource answers, and so does `acme-platform`: the `Broker memory` row is the one panel of the dashboard only the platform ever sees.

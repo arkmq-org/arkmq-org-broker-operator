@@ -46,21 +46,21 @@ func testLogger() logr.Logger {
 
 var _ = Describe("service monitor unit", func() {
 
-	It("ServiceMonitor targets broker-level services, not the BrokerService's headless service", Label(unitLabel), func() {
+	It("ServiceMonitor targets broker-level services, not the BrokerService's data-plane service", Label(unitLabel), func() {
 		reconciler := serviceReconcilerFor()
 
-		Expect(reconciler.processService(nil)).To(Succeed())
+		Expect(reconciler.processService([]int32{61616})).To(Succeed())
 		reconciler.processMonitoring()
 
 		serviceMonitor := trackedServiceMonitor(reconciler.ReconcilerLoop, monitoring.WiringName(testServiceName))
-		headlessSvc := tracked(reconciler.ReconcilerLoop, &corev1.Service{}, testServiceName).(*corev1.Service)
+		dataPlaneSvc := tracked(reconciler.ReconcilerLoop, &corev1.Service{}, testServiceName).(*corev1.Service)
 
 		Expect(serviceMonitor.Spec.Selector.MatchLabels).To(HaveKeyWithValue(selectors.LabelBrokerService, testServiceName))
 		Expect(serviceMonitor.Spec.Selector.MatchLabels).To(HaveKeyWithValue(selectors.LabelAppKubernetesName, selectors.BrokerLabelAppKubernetesNameValue))
 		Expect(serviceMonitor.Spec.Endpoints[0].Port).To(Equal(monitoring.PortName))
 
-		Expect(headlessSvc.Labels).NotTo(HaveKey(selectors.LabelAppKubernetesName),
-			"headless service must not match the ServiceMonitor — monitoring targets broker-level services")
+		Expect(dataPlaneSvc.Labels).NotTo(HaveKey(selectors.LabelAppKubernetesName),
+			"data-plane service must not match the ServiceMonitor — monitoring targets broker-level services")
 
 		Expect(*serviceMonitor.Spec.Endpoints[0].Scheme).To(Equal(monitoring.LowerCaseHTTPSForBackwardCompatability))
 		Expect(serviceMonitor.Spec.Endpoints[0].Path).To(Equal(monitoring.Path))
@@ -70,7 +70,7 @@ var _ = Describe("service monitor unit", func() {
 	It("selects the service's own Service by the service label alone", Label(unitLabel), func() {
 		reconciler := serviceReconcilerFor()
 
-		Expect(reconciler.processService(nil)).To(Succeed())
+		Expect(reconciler.processService([]int32{61616})).To(Succeed())
 		reconciler.processMonitoring()
 
 		serviceMonitor := trackedServiceMonitor(reconciler.ReconcilerLoop, monitoring.WiringName(testServiceName))

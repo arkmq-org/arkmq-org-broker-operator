@@ -72,7 +72,7 @@ const (
 	OperatorName                    = "arkmq-org-broker-operator"
 	DefaultOperatorCertSecretName   = "arkmq-org-broker-manager-cert"
 	DefaultOperatorCASecretName     = "arkmq-org-broker-manager-ca"
-	DefaultOperandCertSecretName    = "broker-cert"     // or can be prefixed with `cr.Name-`
+	DefaultOperandCertSecretName    = "arkmq-org-broker-control-plane-cert"
 	DefaultPrometheusCertSecretName = "prometheus-cert" // or can be prefixed with `cr.Name-`
 	AppCertSecretSuffix             = "-app-cert"
 	CertUsersKeySuffix              = "cert-users"
@@ -827,13 +827,7 @@ func DetectGatewayAPIWith(config *rest.Config) (bool, error) {
 	return *isGatewayAPIAvailable, nil
 }
 
-func GetOperandCertSecretName(cr *v1beta2.Broker, client rtclient.Client, logger logr.Logger) string {
-
-	secret, _ := ResolveSecret(cr.Name, cr.Namespace, DefaultOperandCertSecretName, client, logger)
-
-	if secret != nil {
-		return secret.Name
-	}
+func GetOperandCertSecretName() string {
 	return DefaultOperandCertSecretName
 }
 
@@ -913,7 +907,7 @@ func ResolveControlPlaneCNsWithLog(client rtclient.Client, cr *v1beta2.Broker, l
 	}
 	cfg.OperatorCN = operatorCertSubject.CommonName
 
-	operandCertSecret, err := GetNamespacedSecretWithLog(client, GetOperandCertSecretName(cr, client, logger), cr.Namespace, logger)
+	operandCertSecret, err := GetNamespacedSecretWithLog(client, GetOperandCertSecretName(), cr.Namespace, logger)
 	if err != nil {
 		return cfg, err
 	}

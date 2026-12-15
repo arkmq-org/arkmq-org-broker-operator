@@ -220,7 +220,7 @@ The `BrokerService`/`BrokerApp` scenario uses the operator to manage the full ce
 
 | Secret | Name in this tutorial | CN in this tutorial | Purpose |
 |---|---|---|---|
-| Service certificate | `messaging-service-broker-cert` | `messaging-service` | TLS identity of the `BrokerService` broker; mounted by the broker pod for its AMQP acceptor |
+| Service certificate | `arkmq-org-broker-control-plane-cert` | `broker` | Shared control-plane TLS identity for all BrokerServices in the namespace; mounted by the broker pod |
 | App certificate | `first-app-app-cert` | `first-app` | mTLS credential presented by the producer/consumer when connecting to the app's dedicated acceptor |
 
 ## Prerequisites
@@ -787,14 +787,12 @@ kubectl apply -f - <<EOF
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: messaging-service-broker-cert
+  name: arkmq-org-broker-control-plane-cert
   namespace: broker-tutorial
 spec:
-  secretName: messaging-service-broker-cert
-  commonName: messaging-service
+  secretName: arkmq-org-broker-control-plane-cert
+  commonName: broker
   dnsNames:
-  - messaging-service
-  - messaging-service.broker-tutorial.svc.cluster.local
   - '*.broker-tutorial.svc.cluster.local'
   issuerRef:
     name: ca-issuer
@@ -802,14 +800,14 @@ spec:
 EOF
 ```
 ```shell markdown_runner
-certificate.cert-manager.io/messaging-service-broker-cert created
+certificate.cert-manager.io/arkmq-org-broker-control-plane-cert created
 ```
 
 ```bash {"stage":"deploy_service", "label":"wait for service cert", "runtime":"bash"}
-kubectl wait certificate messaging-service-broker-cert -n broker-tutorial --for=condition=Ready --timeout=300s
+kubectl wait certificate arkmq-org-broker-control-plane-cert -n broker-tutorial --for=condition=Ready --timeout=300s
 ```
 ```shell markdown_runner
-certificate.cert-manager.io/messaging-service-broker-cert condition met
+certificate.cert-manager.io/arkmq-org-broker-control-plane-cert condition met
 ```
 
 ### Deploy `BrokerService`
