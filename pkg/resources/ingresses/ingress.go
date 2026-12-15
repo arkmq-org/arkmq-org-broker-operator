@@ -7,7 +7,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
-func NewIngressForCRWithSSL(existing *netv1.Ingress, namespacedName types.NamespacedName, labels map[string]string, targetServiceName string, targetPortName string, sslEnabled bool, domain string, brokerHost string, isOpenshift bool) *netv1.Ingress {
+func NewIngress(existing *netv1.Ingress, namespacedName types.NamespacedName, labels map[string]string, targetServiceName string, targetPortName string, sslEnabled bool, domain string, brokerHost string, isOpenshift bool) *netv1.Ingress {
 
 	pathType := netv1.PathTypePrefix
 
@@ -22,10 +22,9 @@ func NewIngressForCRWithSSL(existing *netv1.Ingress, namespacedName types.Namesp
 			Spec:       netv1.IngressSpec{},
 		}
 	}
-	//apply desired
-	desired.ObjectMeta.Labels = labels
-	desired.ObjectMeta.Name = targetServiceName + "-ing"
-	desired.ObjectMeta.Namespace = namespacedName.Namespace
+	desired.Labels = labels
+	desired.Name = namespacedName.Name
+	desired.Namespace = namespacedName.Namespace
 
 	desired.Spec.Rules = []netv1.IngressRule{
 		{
@@ -87,5 +86,11 @@ func NewIngressForCRWithSSL(existing *netv1.Ingress, namespacedName types.Namesp
 			desired.Spec.TLS = []netv1.IngressTLS{{Hosts: []string{host}}}
 		}
 	}
+	return desired
+}
+
+func NewIngressForCRWithSSL(existing *netv1.Ingress, namespacedName types.NamespacedName, labels map[string]string, targetServiceName string, targetPortName string, sslEnabled bool, domain string, brokerHost string, isOpenshift bool) *netv1.Ingress {
+	desired := NewIngress(existing, namespacedName, labels, targetServiceName, targetPortName, sslEnabled, domain, brokerHost, isOpenshift)
+	desired.Name = targetServiceName + "-ing"
 	return desired
 }

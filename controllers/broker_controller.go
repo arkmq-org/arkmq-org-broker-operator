@@ -500,7 +500,7 @@ func (reconciler *BrokerReconcilerImpl) applyPodDisruptionBudget() {
 func (reconciler *BrokerReconcilerImpl) applyNetworkPolicy() {
 	cr := reconciler.customResource
 	existing := cloneOfDeployedAs[netv1.NetworkPolicy](reconciler, cr.Name+"-netpol")
-	reconciler.trackDesired(networkpolicies.NewNetworkPolicy(existing, cr.Name, cr.Namespace, true, nil))
+	reconciler.trackDesired(networkpolicies.NewNetworkPolicy(existing, cr.Name, cr.Namespace, reconciler.labels, true, nil))
 }
 
 func (reconciler *BrokerReconcilerImpl) trackDesired(desired rtclient.Object) {

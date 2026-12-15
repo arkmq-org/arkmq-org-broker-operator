@@ -178,7 +178,7 @@ var _ = Describe("broker-service drain failure modes", Label("verySlow", "failur
 
 		accIngressName := appName + "-acc-drain"
 		acceptorIngressHost := accIngressName + "-" + defaultNamespace + "." + defaultTestIngressDomain
-		accIngress := ingresses.NewIngressForCRWithSSL(nil,
+		accIngress := ingresses.NewIngress(nil,
 			types.NamespacedName{Namespace: defaultNamespace, Name: accIngressName},
 			nil, serviceName, fmt.Sprintf("%d", appPort), true,
 			defaultTestIngressDomain, acceptorIngressHost, isOpenshift)
