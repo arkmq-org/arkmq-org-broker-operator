@@ -1,0 +1,32 @@
+# Scrape of the operator's own metrics endpoint, in the namespace the operator runs in.
+# honorLabels keeps the namespace each topology series is filed in, instead of the
+# operator's.
+apiVersion: v1
+kind: Service
+metadata:
+  name: arkmq-org-broker-operator-metrics
+  namespace: default
+  labels:
+    control-plane: controller-manager
+spec:
+  selector:
+    control-plane: controller-manager
+    name: arkmq-org-broker-operator
+  ports:
+  - name: http-metrics
+    port: 8383
+    targetPort: 8383
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: arkmq-org-broker-operator
+  namespace: default
+spec:
+  selector:
+    matchLabels:
+      control-plane: controller-manager
+  endpoints:
+  - port: http-metrics
+    path: /metrics
+    honorLabels: true

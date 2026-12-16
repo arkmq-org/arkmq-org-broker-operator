@@ -53,4 +53,5 @@ func DeleteServiceMetrics(name, namespace string) {
 	labels := prometheus.Labels{"service": name, "namespace": namespace}
 
 	ServiceAppsProvisioned.Delete(labels)
+	deleteServiceTopology(name, namespace)
 }
