@@ -462,6 +462,8 @@ func testWatchNamespace(kind string, g Gomega, testFunc func(g Gomega)) {
 
 	shutdownControllerManager()
 
+	_ = createNamespace(defaultNamespace, nil)
+
 	restrictedSecurityPolicy := "restricted"
 	g.Expect(createNamespace(namespace1, nil)).To(Succeed())
 	g.Expect(createNamespace(namespace2, nil)).To(Succeed())

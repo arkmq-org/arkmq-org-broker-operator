@@ -635,13 +635,7 @@ func (reconciler *ActiveMQArtemisReconcilerImpl) syncMessageMigration(customReso
 		customResource.Spec.DeploymentPlan.MessageMigration = &defaultMessageMigration
 	}
 
-	clustered := isClustered(customResource)
-
-	if *customResource.Spec.DeploymentPlan.MessageMigration && clustered {
-		if !customResource.Spec.DeploymentPlan.PersistenceEnabled {
-			reconciler.log.V(2).Info("Won't set up scaledown for non persistent deployment")
-			return nil
-		}
+	if *customResource.Spec.DeploymentPlan.MessageMigration && isClustered(customResource) && customResource.Spec.DeploymentPlan.PersistenceEnabled {
 
 		ssNamespacedName := types.NamespacedName{
 			Namespace: customResource.Namespace,

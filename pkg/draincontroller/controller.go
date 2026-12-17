@@ -98,6 +98,10 @@ func (c *Controller) ProcessStatefulSet(sts *appsv1.StatefulSet, rtclient client
 		}
 
 		if isDrainPod(pod) {
+			if ownerRef != nil && !hasOwner(pod, ownerRef.UID) {
+				log.V(1).Info("Found stale drain pod from previous operator version, waiting for GC", "pod name", podName)
+				return fmt.Errorf("stale drain pod %s pending deletion", podName)
+			}
 			log.V(1).Info("Found a drain pod", "pod name", podName)
 			err = cleanUpDrainPodIfNeeded(sts, pod, ordinal, rtclient, log)
 			if err != nil {
@@ -271,6 +275,15 @@ func cleanUpDrainPodIfNeeded(sts *appsv1.StatefulSet, pod *corev1.Pod, ordinal i
 
 func isDrainPod(pod *corev1.Pod) bool {
 	return pod != nil && pod.ObjectMeta.Annotations[AnnotationStatefulSet] != ""
+}
+
+func hasOwner(pod *corev1.Pod, uid types.UID) bool {
+	for _, ref := range pod.OwnerReferences {
+		if ref.UID == uid {
+			return true
+		}
+	}
+	return false
 }
 
 func newPod(sts *appsv1.StatefulSet, ordinal int, ssNames map[string]string, log logr.Logger, ownerRef *metav1.OwnerReference, resources corev1.ResourceRequirements, rtclient client.Client) (*corev1.Pod, error) {
