@@ -577,9 +577,9 @@ func TestProcess_TemplateIncludesLabelsServiceAndSecret(t *testing.T) {
 	reconciler.trackDesired(newSS)
 	assert.NoError(t, err)
 
-	reconciler.ProcessDeploymentPlan(cr, *namer, nil, nil, newSS)
-
 	fakeClient := fake.NewClientBuilder().Build()
+	reconciler.ProcessDeploymentPlan(cr, *namer, fakeClient, nil, newSS)
+
 	err = reconciler.ProcessResources(cr, fakeClient, nil)
 	assert.NoError(t, err)
 
@@ -651,9 +651,9 @@ func TestProcess_TemplateIncludesLabelsSecretRegexp(t *testing.T) {
 	namer := MakeNamers(cr)
 
 	newSS, _ := reconciler.ProcessStatefulSet(cr, *namer, nil)
-	reconciler.ProcessDeploymentPlan(cr, *namer, nil, nil, newSS)
-
 	fakeClient := fake.NewClientBuilder().Build()
+	reconciler.ProcessDeploymentPlan(cr, *namer, fakeClient, nil, newSS)
+
 	err := reconciler.ProcessResources(cr, fakeClient, nil)
 	assert.NoError(t, err)
 
@@ -703,9 +703,9 @@ func TestProcess_TemplateDuplicateKeyReplacesOk(t *testing.T) {
 	namer := MakeNamers(cr)
 
 	newSS, _ := reconciler.ProcessStatefulSet(cr, *namer, nil)
-	reconciler.ProcessDeploymentPlan(cr, *namer, nil, nil, newSS)
-
 	fakeClient := fake.NewClientBuilder().Build()
+	reconciler.ProcessDeploymentPlan(cr, *namer, fakeClient, nil, newSS)
+
 	err := reconciler.ProcessResources(cr, fakeClient, nil)
 	assert.NoError(t, err)
 
@@ -2053,7 +2053,7 @@ func TestCompareConfigMap_WithAPIVersionUpdate(t *testing.T) {
 func scaledownReconciler(t *testing.T, crName string, replicas int32, objects ...client.Object) (*ActiveMQArtemisReconcilerImpl, *brokerv1beta1.ActiveMQArtemis, common.Namers, client.Client) {
 	t.Helper()
 	cr := &brokerv1beta1.ActiveMQArtemis{
-		ObjectMeta: metav1.ObjectMeta{Name: crName, Namespace: "test-ns"},
+		ObjectMeta: metav1.ObjectMeta{Name: crName, Namespace: "test-ns", UID: types.UID("test-cr-uid")},
 		Spec: brokerv1beta1.ActiveMQArtemisSpec{
 			DeploymentPlan: brokerv1beta1.DeploymentPlanType{
 				MessageMigration:   utilpointer.Bool(true),
@@ -2117,6 +2117,24 @@ func podForOrdinal(ssName, namespace string, ordinal int, phase v1.PodPhase, rea
 	}
 }
 
+func drainPodForOrdinal(ssName, namespace string, ordinal int, phase v1.PodPhase, crUID types.UID) *v1.Pod {
+	isController := true
+	return &v1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        fmt.Sprintf("%s-%d", ssName, ordinal),
+			Namespace:   namespace,
+			Annotations: map[string]string{"statefulsets.kubernetes.io/drainer-pod-owner": ssName},
+			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion: "broker.amq.io/v1beta1",
+				Kind:       "ActiveMQArtemis",
+				UID:        crUID,
+				Controller: &isController,
+			}},
+		},
+		Status: v1.PodStatus{Phase: phase},
+	}
+}
+
 func TestSyncMessageMigration_DefaultsMessageMigrationToTrue(t *testing.T) {
 	cr := &brokerv1beta1.ActiveMQArtemis{
 		ObjectMeta: metav1.ObjectMeta{Name: "broker", Namespace: "test-ns"},
@@ -2154,7 +2172,8 @@ func TestSyncMessageMigration_DisabledDoesNothing(t *testing.T) {
 	reconciler.deployed = make(map[reflect.Type][]client.Object)
 	namer := MakeNamers(cr)
 	fakeClient := fake.NewClientBuilder().Build()
-	reconciler.syncMessageMigration(cr, *namer, fakeClient)
+	err := reconciler.syncMessageMigration(cr, *namer, fakeClient)
+	assert.NoError(t, err, "should do nothing")
 }
 
 func TestSyncMessageMigration_DisabledDeletesDrainPodButRetainsPVC(t *testing.T) {
@@ -2221,12 +2240,14 @@ func TestSyncMessageMigration_NotClusteredDoesNothing(t *testing.T) {
 	reconciler := NewActiveMQArtemisReconcilerImpl(cr, outer)
 	reconciler.deployed = make(map[reflect.Type][]client.Object)
 	namer := MakeNamers(cr)
-	reconciler.syncMessageMigration(cr, *namer, fake.NewClientBuilder().Build())
+	err := reconciler.syncMessageMigration(cr, *namer, fake.NewClientBuilder().Build())
+	assert.NoError(t, err, "should do nothing")
 }
 
 func TestSyncMessageMigration_NoPVCsExist_NoDrain(t *testing.T) {
 	reconciler, cr, namer, fakeClient := scaledownReconciler(t, "broker", 2)
-	reconciler.syncMessageMigration(cr, namer, fakeClient)
+	err := reconciler.syncMessageMigration(cr, namer, fakeClient)
+	assert.NoError(t, err, "should do nothing")
 }
 
 func TestSyncMessageMigration_PVCsMatchReplicas_NoDrain(t *testing.T) {
@@ -2235,7 +2256,8 @@ func TestSyncMessageMigration_PVCsMatchReplicas_NoDrain(t *testing.T) {
 		pvcForOrdinal("broker", ssName, "test-ns", 0),
 		pvcForOrdinal("broker", ssName, "test-ns", 1),
 	)
-	reconciler.syncMessageMigration(cr, namer, fakeClient)
+	err := reconciler.syncMessageMigration(cr, namer, fakeClient)
+	assert.NoError(t, err, "should do nothing")
 }
 
 func TestSyncMessageMigration_OrphanedPVC_OrdinalZeroNotRunning_Waits(t *testing.T) {
@@ -2314,11 +2336,10 @@ func TestSyncMessageMigration_DrainPodGetsResources(t *testing.T) {
 
 func TestSyncMessageMigration_DrainPodSucceeded_CleansUpPVCAndPod(t *testing.T) {
 	ssName := "broker-ss"
-	drainAnnotations := map[string]string{"statefulsets.kubernetes.io/drainer-pod-owner": ssName}
 	reconciler, cr, namer, fakeClient := scaledownReconciler(t, "broker", 1,
 		pvcForOrdinal("broker", ssName, "test-ns", 0),
 		pvcForOrdinal("broker", ssName, "test-ns", 1),
-		podForOrdinal(ssName, "test-ns", 1, v1.PodSucceeded, false, drainAnnotations),
+		drainPodForOrdinal(ssName, "test-ns", 1, v1.PodSucceeded, "test-cr-uid"),
 	)
 	reconciler.syncMessageMigration(cr, namer, fakeClient)
 
@@ -2333,11 +2354,10 @@ func TestSyncMessageMigration_DrainPodSucceeded_CleansUpPVCAndPod(t *testing.T) 
 
 func TestSyncMessageMigration_DrainPodFailed_NoCleanup(t *testing.T) {
 	ssName := "broker-ss"
-	drainAnnotations := map[string]string{"statefulsets.kubernetes.io/drainer-pod-owner": ssName}
 	reconciler, cr, namer, fakeClient := scaledownReconciler(t, "broker", 1,
 		pvcForOrdinal("broker", ssName, "test-ns", 0),
 		pvcForOrdinal("broker", ssName, "test-ns", 1),
-		podForOrdinal(ssName, "test-ns", 1, v1.PodFailed, false, drainAnnotations),
+		drainPodForOrdinal(ssName, "test-ns", 1, v1.PodFailed, "test-cr-uid"),
 	)
 	reconciler.syncMessageMigration(cr, namer, fakeClient)
 
@@ -2352,11 +2372,10 @@ func TestSyncMessageMigration_DrainPodFailed_NoCleanup(t *testing.T) {
 
 func TestSyncMessageMigration_DrainPodRunning_Waits(t *testing.T) {
 	ssName := "broker-ss"
-	drainAnnotations := map[string]string{"statefulsets.kubernetes.io/drainer-pod-owner": ssName}
 	reconciler, cr, namer, fakeClient := scaledownReconciler(t, "broker", 1,
 		pvcForOrdinal("broker", ssName, "test-ns", 0),
 		pvcForOrdinal("broker", ssName, "test-ns", 1),
-		podForOrdinal(ssName, "test-ns", 1, v1.PodRunning, false, drainAnnotations),
+		drainPodForOrdinal(ssName, "test-ns", 1, v1.PodRunning, "test-cr-uid"),
 	)
 	reconciler.syncMessageMigration(cr, namer, fakeClient)
 
@@ -2376,6 +2395,25 @@ func TestSyncMessageMigration_ErrorPropagates(t *testing.T) {
 
 	err := reconciler.syncMessageMigration(cr, namer, fakeClient)
 	assert.Error(t, err, "error should propagate when ordinal-0 pod is missing")
+}
+
+func TestSyncMessageMigration_ExistingOldDrainPodReturnsError(t *testing.T) {
+	ssName := "broker-ss"
+	drainAnnotations := map[string]string{"statefulsets.kubernetes.io/drainer-pod-owner": ssName}
+
+	// Old drain pod with no owner ref (or different owner) — simulates upgrade scenario
+	oldDrainPod := podForOrdinal(ssName, "test-ns", 1, v1.PodRunning, false, drainAnnotations)
+
+	reconciler, cr, namer, fakeClient := scaledownReconciler(t, "broker", 1,
+		pvcForOrdinal("broker", ssName, "test-ns", 0),
+		pvcForOrdinal("broker", ssName, "test-ns", 1),
+		podForOrdinal(ssName, "test-ns", 0, v1.PodRunning, true, nil),
+		oldDrainPod,
+	)
+
+	err := reconciler.syncMessageMigration(cr, namer, fakeClient)
+	assert.Error(t, err, "should return error for stale drain pod to trigger requeue")
+	assert.Contains(t, err.Error(), "stale drain pod")
 }
 
 func TestScaledownController_DeletesDeprecatedCR(t *testing.T) {
