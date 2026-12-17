@@ -858,11 +858,6 @@ var _ = BeforeSuite(func() {
 
 	ctx, cancel = context.WithCancel(context.TODO())
 
-	// force isLocalOnly=false check from artemis reconciler such that scale down controller will create
-	// role binding to service account for the drainer pod
-	os.Setenv("OPERATOR_WATCH_NAMESPACE", "SomeValueToCauesEqualitytoFailInIsLocalSoDrainControllerSortsCreds")
-
-	// pulled from service account when on a pod
 	os.Setenv("OPERATOR_NAMESPACE", defaultNamespace)
 
 	var err error
@@ -895,18 +890,11 @@ var _ = AfterSuite(func() {
 		cleanUpTestProxy()
 	}
 
-	os.Unsetenv("OPERATOR_WATCH_NAMESPACE")
-
 	if os.Getenv("DEPLOY_OPERATOR") == "true" {
 		err := uninstallOperator(true, defaultNamespace)
 		Expect(err).NotTo(HaveOccurred())
 	} else {
 		shutdownControllerManager()
-
-		// scaledown controller lifecycle seems a little loose, it does not complete on signal hander like the others
-		for _, drainController := range controllers {
-			close(*drainController.GetStopCh())
-		}
 
 		// the envtest UninstallCRDs function is flaky on ROSA
 		uninstallCRDs()

@@ -1,8 +1,10 @@
 package controllers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -19,8 +21,10 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	v1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/scheme"
 	utilpointer "k8s.io/utils/pointer"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -2044,6 +2048,373 @@ func TestCompareConfigMap_WithAPIVersionUpdate(t *testing.T) {
 	assert.False(t, result, "should return false when owner reference API version needs update")
 	assert.Len(t, requested.GetOwnerReferences(), 1, "requested should have updated owner references")
 	assert.Equal(t, "broker.amq.io/v1beta1", requested.GetOwnerReferences()[0].APIVersion, "API version should be updated")
+}
+
+func scaledownReconciler(t *testing.T, crName string, replicas int32, objects ...client.Object) (*ActiveMQArtemisReconcilerImpl, *brokerv1beta1.ActiveMQArtemis, common.Namers, client.Client) {
+	t.Helper()
+	cr := &brokerv1beta1.ActiveMQArtemis{
+		ObjectMeta: metav1.ObjectMeta{Name: crName, Namespace: "test-ns"},
+		Spec: brokerv1beta1.ActiveMQArtemisSpec{
+			DeploymentPlan: brokerv1beta1.DeploymentPlanType{
+				MessageMigration:   utilpointer.Bool(true),
+				Clustered:          utilpointer.Bool(true),
+				PersistenceEnabled: true,
+			},
+		},
+	}
+	outer := NewActiveMQArtemisReconciler(&NillCluster{}, ctrl.Log.WithName("test"), isOpenshift)
+	reconciler := NewActiveMQArtemisReconcilerImpl(cr, outer)
+	reconciler.deployed = make(map[reflect.Type][]client.Object)
+	namer := MakeNamers(cr)
+
+	ssName := namer.SsNameBuilder.Name()
+	existingSS := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: ssName, Namespace: "test-ns"},
+		Spec: appsv1.StatefulSetSpec{
+			Replicas: &replicas,
+			VolumeClaimTemplates: []v1.PersistentVolumeClaim{
+				{ObjectMeta: metav1.ObjectMeta{Name: crName}},
+			},
+			Template: v1.PodTemplateSpec{
+				Spec: v1.PodSpec{
+					Containers: []v1.Container{{Name: "broker", Image: "quay.io/artemis:latest"}},
+				},
+			},
+		},
+	}
+	reconciler.addToDeployed(reflect.TypeOf(appsv1.StatefulSet{}), existingSS)
+
+	fakeClient := fake.NewClientBuilder().WithObjects(objects...).Build()
+	return reconciler, cr, *namer, fakeClient
+}
+
+func pvcForOrdinal(crName, ssName, namespace string, ordinal int) *v1.PersistentVolumeClaim {
+	return &v1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      fmt.Sprintf("%s-%s-%d", crName, ssName, ordinal),
+			Namespace: namespace,
+		},
+	}
+}
+
+func podForOrdinal(ssName, namespace string, ordinal int, phase v1.PodPhase, ready bool, annotations map[string]string) *v1.Pod {
+	readyStatus := v1.ConditionFalse
+	if ready {
+		readyStatus = v1.ConditionTrue
+	}
+	return &v1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        fmt.Sprintf("%s-%d", ssName, ordinal),
+			Namespace:   namespace,
+			Annotations: annotations,
+		},
+		Status: v1.PodStatus{
+			Phase: phase,
+			Conditions: []v1.PodCondition{
+				{Type: v1.PodReady, Status: readyStatus},
+			},
+		},
+	}
+}
+
+func TestSyncMessageMigration_DefaultsMessageMigrationToTrue(t *testing.T) {
+	cr := &brokerv1beta1.ActiveMQArtemis{
+		ObjectMeta: metav1.ObjectMeta{Name: "broker", Namespace: "test-ns"},
+		Spec: brokerv1beta1.ActiveMQArtemisSpec{
+			DeploymentPlan: brokerv1beta1.DeploymentPlanType{
+				Clustered:          utilpointer.Bool(true),
+				PersistenceEnabled: true,
+			},
+		},
+	}
+	outer := NewActiveMQArtemisReconciler(&NillCluster{}, ctrl.Log.WithName("test"), isOpenshift)
+	reconciler := NewActiveMQArtemisReconcilerImpl(cr, outer)
+	reconciler.deployed = make(map[reflect.Type][]client.Object)
+	namer := MakeNamers(cr)
+
+	assert.Nil(t, cr.Spec.DeploymentPlan.MessageMigration)
+	reconciler.syncMessageMigration(cr, *namer, fake.NewClientBuilder().Build())
+	assert.NotNil(t, cr.Spec.DeploymentPlan.MessageMigration)
+	assert.True(t, *cr.Spec.DeploymentPlan.MessageMigration)
+}
+
+func TestSyncMessageMigration_DisabledDoesNothing(t *testing.T) {
+	cr := &brokerv1beta1.ActiveMQArtemis{
+		ObjectMeta: metav1.ObjectMeta{Name: "broker", Namespace: "test-ns"},
+		Spec: brokerv1beta1.ActiveMQArtemisSpec{
+			DeploymentPlan: brokerv1beta1.DeploymentPlanType{
+				MessageMigration:   utilpointer.Bool(false),
+				Clustered:          utilpointer.Bool(true),
+				PersistenceEnabled: true,
+			},
+		},
+	}
+	outer := NewActiveMQArtemisReconciler(&NillCluster{}, ctrl.Log.WithName("test"), isOpenshift)
+	reconciler := NewActiveMQArtemisReconcilerImpl(cr, outer)
+	reconciler.deployed = make(map[reflect.Type][]client.Object)
+	namer := MakeNamers(cr)
+	fakeClient := fake.NewClientBuilder().Build()
+	reconciler.syncMessageMigration(cr, *namer, fakeClient)
+}
+
+func TestSyncMessageMigration_DisabledDeletesDrainPodButRetainsPVC(t *testing.T) {
+	ssName := "broker-ss"
+	crUID := types.UID("test-cr-uid")
+	isController := true
+	drainPod := &v1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        ssName + "-1",
+			Namespace:   "test-ns",
+			Labels:      map[string]string{"drain-pod": ssName + "-1"},
+			Annotations: map[string]string{"statefulsets.kubernetes.io/drainer-pod-owner": ssName},
+			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion: "broker.amq.io/v1beta1",
+				Kind:       "ActiveMQArtemis",
+				Name:       "broker",
+				UID:        crUID,
+				Controller: &isController,
+			}},
+		},
+		Status: v1.PodStatus{Phase: v1.PodRunning},
+	}
+	orphanedPVC := pvcForOrdinal("broker", ssName, "test-ns", 1)
+
+	cr := &brokerv1beta1.ActiveMQArtemis{
+		ObjectMeta: metav1.ObjectMeta{Name: "broker", Namespace: "test-ns", UID: crUID},
+		Spec: brokerv1beta1.ActiveMQArtemisSpec{
+			DeploymentPlan: brokerv1beta1.DeploymentPlanType{
+				MessageMigration:   utilpointer.Bool(false),
+				Clustered:          utilpointer.Bool(true),
+				PersistenceEnabled: true,
+			},
+		},
+	}
+	outer := NewActiveMQArtemisReconciler(&NillCluster{}, ctrl.Log.WithName("test"), isOpenshift)
+	reconciler := NewActiveMQArtemisReconcilerImpl(cr, outer)
+	reconciler.deployed = make(map[reflect.Type][]client.Object)
+	namer := MakeNamers(cr)
+
+	fakeClient := fake.NewClientBuilder().WithObjects(drainPod, orphanedPVC).Build()
+	reconciler.syncMessageMigration(cr, *namer, fakeClient)
+
+	pod := &v1.Pod{}
+	err := fakeClient.Get(context.Background(), types.NamespacedName{Name: ssName + "-1", Namespace: "test-ns"}, pod)
+	assert.Error(t, err, "drain pod should be deleted when MessageMigration is disabled")
+
+	pvc := &v1.PersistentVolumeClaim{}
+	err = fakeClient.Get(context.Background(), types.NamespacedName{Name: "broker-" + ssName + "-1", Namespace: "test-ns"}, pvc)
+	assert.NoError(t, err, "PVC should be retained when MessageMigration is disabled")
+}
+
+func TestSyncMessageMigration_NotClusteredDoesNothing(t *testing.T) {
+	cr := &brokerv1beta1.ActiveMQArtemis{
+		ObjectMeta: metav1.ObjectMeta{Name: "broker", Namespace: "test-ns"},
+		Spec: brokerv1beta1.ActiveMQArtemisSpec{
+			DeploymentPlan: brokerv1beta1.DeploymentPlanType{
+				MessageMigration:   utilpointer.Bool(true),
+				Clustered:          utilpointer.Bool(false),
+				PersistenceEnabled: true,
+			},
+		},
+	}
+	outer := NewActiveMQArtemisReconciler(&NillCluster{}, ctrl.Log.WithName("test"), isOpenshift)
+	reconciler := NewActiveMQArtemisReconcilerImpl(cr, outer)
+	reconciler.deployed = make(map[reflect.Type][]client.Object)
+	namer := MakeNamers(cr)
+	reconciler.syncMessageMigration(cr, *namer, fake.NewClientBuilder().Build())
+}
+
+func TestSyncMessageMigration_NoPVCsExist_NoDrain(t *testing.T) {
+	reconciler, cr, namer, fakeClient := scaledownReconciler(t, "broker", 2)
+	reconciler.syncMessageMigration(cr, namer, fakeClient)
+}
+
+func TestSyncMessageMigration_PVCsMatchReplicas_NoDrain(t *testing.T) {
+	ssName := "broker-ss"
+	reconciler, cr, namer, fakeClient := scaledownReconciler(t, "broker", 2,
+		pvcForOrdinal("broker", ssName, "test-ns", 0),
+		pvcForOrdinal("broker", ssName, "test-ns", 1),
+	)
+	reconciler.syncMessageMigration(cr, namer, fakeClient)
+}
+
+func TestSyncMessageMigration_OrphanedPVC_OrdinalZeroNotRunning_Waits(t *testing.T) {
+	ssName := "broker-ss"
+	reconciler, cr, namer, fakeClient := scaledownReconciler(t, "broker", 1,
+		pvcForOrdinal("broker", ssName, "test-ns", 0),
+		pvcForOrdinal("broker", ssName, "test-ns", 1),
+		podForOrdinal(ssName, "test-ns", 0, v1.PodPending, false, nil),
+	)
+	reconciler.syncMessageMigration(cr, namer, fakeClient)
+
+	pod := &v1.Pod{}
+	err := fakeClient.Get(context.Background(), types.NamespacedName{Name: ssName + "-1", Namespace: "test-ns"}, pod)
+	assert.Error(t, err, "drain pod should not be created when ordinal-0 is not running")
+}
+
+func TestSyncMessageMigration_OrphanedPVC_OrdinalZeroNotReady_Waits(t *testing.T) {
+	ssName := "broker-ss"
+	reconciler, cr, namer, fakeClient := scaledownReconciler(t, "broker", 1,
+		pvcForOrdinal("broker", ssName, "test-ns", 0),
+		pvcForOrdinal("broker", ssName, "test-ns", 1),
+		podForOrdinal(ssName, "test-ns", 0, v1.PodRunning, false, nil),
+	)
+	reconciler.syncMessageMigration(cr, namer, fakeClient)
+
+	pod := &v1.Pod{}
+	err := fakeClient.Get(context.Background(), types.NamespacedName{Name: ssName + "-1", Namespace: "test-ns"}, pod)
+	assert.Error(t, err, "drain pod should not be created when ordinal-0 is not ready")
+}
+
+func TestSyncMessageMigration_OrphanedPVC_OrdinalZeroReady_CreatesDrainPod(t *testing.T) {
+	ssName := "broker-ss"
+	reconciler, cr, namer, fakeClient := scaledownReconciler(t, "broker", 1,
+		pvcForOrdinal("broker", ssName, "test-ns", 0),
+		pvcForOrdinal("broker", ssName, "test-ns", 1),
+		podForOrdinal(ssName, "test-ns", 0, v1.PodRunning, true, nil),
+	)
+	reconciler.syncMessageMigration(cr, namer, fakeClient)
+
+	drainPod := &v1.Pod{}
+	err := fakeClient.Get(context.Background(), types.NamespacedName{Name: ssName + "-1", Namespace: "test-ns"}, drainPod)
+	assert.NoError(t, err, "drain pod should be created for orphaned ordinal 1")
+
+	assert.Len(t, drainPod.OwnerReferences, 1, "drain pod should have an owner reference")
+	assert.Equal(t, cr.Name, drainPod.OwnerReferences[0].Name)
+	assert.Equal(t, "ActiveMQArtemis", drainPod.OwnerReferences[0].Kind)
+
+	assert.Equal(t, "drain-pod-service-account", drainPod.Spec.ServiceAccountName,
+		"drain pod should always use the dedicated drain service account")
+
+	sa := &v1.ServiceAccount{}
+	err = fakeClient.Get(context.Background(), types.NamespacedName{Name: "drain-pod-service-account", Namespace: "test-ns"}, sa)
+	assert.NoError(t, err, "drain service account should be created in CR namespace")
+}
+
+func TestSyncMessageMigration_DrainPodGetsResources(t *testing.T) {
+	ssName := "broker-ss"
+	reconciler, cr, namer, fakeClient := scaledownReconciler(t, "broker", 1,
+		pvcForOrdinal("broker", ssName, "test-ns", 0),
+		pvcForOrdinal("broker", ssName, "test-ns", 1),
+		podForOrdinal(ssName, "test-ns", 0, v1.PodRunning, true, nil),
+	)
+	cr.Spec.DeploymentPlan.Resources = v1.ResourceRequirements{
+		Limits: v1.ResourceList{
+			v1.ResourceMemory: resource.MustParse("512Mi"),
+		},
+	}
+	reconciler.syncMessageMigration(cr, namer, fakeClient)
+
+	drainPod := &v1.Pod{}
+	err := fakeClient.Get(context.Background(), types.NamespacedName{Name: ssName + "-1", Namespace: "test-ns"}, drainPod)
+	assert.NoError(t, err, "drain pod should be created")
+	memLimit := drainPod.Spec.Containers[0].Resources.Limits[v1.ResourceMemory]
+	assert.Equal(t, resource.MustParse("512Mi"), memLimit, "drain pod should have CR's resource limits")
+}
+
+func TestSyncMessageMigration_DrainPodSucceeded_CleansUpPVCAndPod(t *testing.T) {
+	ssName := "broker-ss"
+	drainAnnotations := map[string]string{"statefulsets.kubernetes.io/drainer-pod-owner": ssName}
+	reconciler, cr, namer, fakeClient := scaledownReconciler(t, "broker", 1,
+		pvcForOrdinal("broker", ssName, "test-ns", 0),
+		pvcForOrdinal("broker", ssName, "test-ns", 1),
+		podForOrdinal(ssName, "test-ns", 1, v1.PodSucceeded, false, drainAnnotations),
+	)
+	reconciler.syncMessageMigration(cr, namer, fakeClient)
+
+	pvc := &v1.PersistentVolumeClaim{}
+	err := fakeClient.Get(context.Background(), types.NamespacedName{Name: "broker-" + ssName + "-1", Namespace: "test-ns"}, pvc)
+	assert.Error(t, err, "PVC for ordinal 1 should be deleted after successful drain")
+
+	pod := &v1.Pod{}
+	err = fakeClient.Get(context.Background(), types.NamespacedName{Name: ssName + "-1", Namespace: "test-ns"}, pod)
+	assert.Error(t, err, "drain pod should be deleted after successful drain")
+}
+
+func TestSyncMessageMigration_DrainPodFailed_NoCleanup(t *testing.T) {
+	ssName := "broker-ss"
+	drainAnnotations := map[string]string{"statefulsets.kubernetes.io/drainer-pod-owner": ssName}
+	reconciler, cr, namer, fakeClient := scaledownReconciler(t, "broker", 1,
+		pvcForOrdinal("broker", ssName, "test-ns", 0),
+		pvcForOrdinal("broker", ssName, "test-ns", 1),
+		podForOrdinal(ssName, "test-ns", 1, v1.PodFailed, false, drainAnnotations),
+	)
+	reconciler.syncMessageMigration(cr, namer, fakeClient)
+
+	pvc := &v1.PersistentVolumeClaim{}
+	err := fakeClient.Get(context.Background(), types.NamespacedName{Name: "broker-" + ssName + "-1", Namespace: "test-ns"}, pvc)
+	assert.NoError(t, err, "PVC should not be deleted when drain pod failed")
+
+	pod := &v1.Pod{}
+	err = fakeClient.Get(context.Background(), types.NamespacedName{Name: ssName + "-1", Namespace: "test-ns"}, pod)
+	assert.NoError(t, err, "drain pod should not be deleted when it failed")
+}
+
+func TestSyncMessageMigration_DrainPodRunning_Waits(t *testing.T) {
+	ssName := "broker-ss"
+	drainAnnotations := map[string]string{"statefulsets.kubernetes.io/drainer-pod-owner": ssName}
+	reconciler, cr, namer, fakeClient := scaledownReconciler(t, "broker", 1,
+		pvcForOrdinal("broker", ssName, "test-ns", 0),
+		pvcForOrdinal("broker", ssName, "test-ns", 1),
+		podForOrdinal(ssName, "test-ns", 1, v1.PodRunning, false, drainAnnotations),
+	)
+	reconciler.syncMessageMigration(cr, namer, fakeClient)
+
+	pvc := &v1.PersistentVolumeClaim{}
+	err := fakeClient.Get(context.Background(), types.NamespacedName{Name: "broker-" + ssName + "-1", Namespace: "test-ns"}, pvc)
+	assert.NoError(t, err, "PVC should not be deleted while drain pod is running")
+}
+
+func TestSyncMessageMigration_ErrorPropagates(t *testing.T) {
+	ssName := "broker-ss"
+	// Orphaned PVC for ordinal 1, but ordinal-0 pod does NOT exist.
+	// ProcessStatefulSet will try to Get ordinal-0 and get not-found, returning an error.
+	reconciler, cr, namer, fakeClient := scaledownReconciler(t, "broker", 1,
+		pvcForOrdinal("broker", ssName, "test-ns", 0),
+		pvcForOrdinal("broker", ssName, "test-ns", 1),
+	)
+
+	err := reconciler.syncMessageMigration(cr, namer, fakeClient)
+	assert.Error(t, err, "error should propagate when ordinal-0 pod is missing")
+}
+
+func TestScaledownController_DeletesDeprecatedCR(t *testing.T) {
+	scaledownCR := &brokerv1beta1.ActiveMQArtemisScaledown{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "broker",
+			Namespace: "test-ns",
+		},
+	}
+
+	s := scheme.Scheme
+	brokerv1beta1.AddToScheme(s)
+
+	fakeClient := fake.NewClientBuilder().WithScheme(s).WithObjects(scaledownCR).Build()
+	reconciler := NewActiveMQArtemisScaledownReconciler(fakeClient, s, nil, ctrl.Log.WithName("test"))
+
+	result, err := reconciler.Reconcile(context.Background(), ctrl.Request{
+		NamespacedName: types.NamespacedName{Name: "broker", Namespace: "test-ns"},
+	})
+	assert.NoError(t, err)
+	assert.Equal(t, ctrl.Result{}, result)
+
+	deleted := &brokerv1beta1.ActiveMQArtemisScaledown{}
+	err = fakeClient.Get(context.Background(), types.NamespacedName{Name: "broker", Namespace: "test-ns"}, deleted)
+	assert.Error(t, err, "scaledown CR should be deleted")
+}
+
+func TestScaledownController_NotFoundIsNoOp(t *testing.T) {
+	s := scheme.Scheme
+	brokerv1beta1.AddToScheme(s)
+
+	fakeClient := fake.NewClientBuilder().WithScheme(s).Build()
+	reconciler := NewActiveMQArtemisScaledownReconciler(fakeClient, s, nil, ctrl.Log.WithName("test"))
+
+	result, err := reconciler.Reconcile(context.Background(), ctrl.Request{
+		NamespacedName: types.NamespacedName{Name: "gone", Namespace: "test-ns"},
+	})
+	assert.NoError(t, err)
+	assert.Equal(t, ctrl.Result{}, result)
 }
 
 func TestCompareMetaAndSpec_WithAPIVersionUpdate(t *testing.T) {

@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/RHsyseng/operator-utils/pkg/resource/compare"
+	"github.com/arkmq-org/activemq-artemis-operator/v2/pkg/draincontroller"
 	"github.com/arkmq-org/activemq-artemis-operator/v2/pkg/resources"
 	"github.com/arkmq-org/activemq-artemis-operator/v2/pkg/resources/containers"
 	"github.com/arkmq-org/activemq-artemis-operator/v2/pkg/resources/ingresses"
@@ -64,8 +65,6 @@ import (
 
 	"strconv"
 	"strings"
-
-	"os"
 
 	policyv1 "k8s.io/api/policy/v1"
 )
@@ -147,16 +146,6 @@ type ValueInfo struct {
 	Internal bool //if true put this value to the internal secret
 }
 
-type ActiveMQArtemisIReconciler interface {
-	Process(customResource *brokerv1beta1.ActiveMQArtemis, namer common.Namers, client rtclient.Client, scheme *runtime.Scheme) error
-	ProcessStatefulSet(customResource *brokerv1beta1.ActiveMQArtemis, namer common.Namers, client rtclient.Client, log logr.Logger) (*appsv1.StatefulSet, error)
-	ProcessCredentials(customResource *brokerv1beta1.ActiveMQArtemis, client rtclient.Client, scheme *runtime.Scheme, currentStatefulSet *appsv1.StatefulSet) uint32
-	ProcessDeploymentPlan(customResource *brokerv1beta1.ActiveMQArtemis, client rtclient.Client, scheme *runtime.Scheme, currentStatefulSet *appsv1.StatefulSet, firstTime bool) uint32
-	ProcessAcceptorsAndConnectors(customResource *brokerv1beta1.ActiveMQArtemis, client rtclient.Client, scheme *runtime.Scheme, currentStatefulSet *appsv1.StatefulSet) uint32
-	ProcessConsole(customResource *brokerv1beta1.ActiveMQArtemis, client rtclient.Client, scheme *runtime.Scheme, currentStatefulSet *appsv1.StatefulSet)
-	ProcessResources(customResource *brokerv1beta1.ActiveMQArtemis, client rtclient.Client, scheme *runtime.Scheme, currentStatefulSet *appsv1.StatefulSet) uint8
-}
-
 func (reconciler *ActiveMQArtemisReconcilerImpl) Process(customResource *brokerv1beta1.ActiveMQArtemis, namer common.Namers, client rtclient.Client, scheme *runtime.Scheme) error {
 
 	reconciler.log.V(1).Info("Reconciler Processing...", "Operator version", version.Version, "ActiveMQArtemis release", customResource.Spec.Version)
@@ -174,7 +163,10 @@ func (reconciler *ActiveMQArtemisReconcilerImpl) Process(customResource *brokerv
 		return err
 	}
 
-	reconciler.ProcessDeploymentPlan(customResource, namer, client, scheme, desiredStatefulSet)
+	if err = reconciler.ProcessDeploymentPlan(customResource, namer, client, scheme, desiredStatefulSet); err != nil {
+		reconciler.log.Error(err, "Error processing deployment plan")
+		return err
+	}
 
 	reconciler.ProcessCredentials(customResource, namer, client, scheme, desiredStatefulSet)
 
@@ -378,7 +370,7 @@ func (reconciler *ActiveMQArtemisReconcilerImpl) ProcessCredentials(customResour
 	reconciler.sourceEnvVarFromSecret(customResource, namer, currentStatefulSet, &envVars, secretName, client)
 }
 
-func (reconciler *ActiveMQArtemisReconcilerImpl) ProcessDeploymentPlan(customResource *brokerv1beta1.ActiveMQArtemis, theNamer common.Namers, client rtclient.Client, scheme *runtime.Scheme, currentStatefulSet *appsv1.StatefulSet) {
+func (reconciler *ActiveMQArtemisReconcilerImpl) ProcessDeploymentPlan(customResource *brokerv1beta1.ActiveMQArtemis, theNamer common.Namers, client rtclient.Client, scheme *runtime.Scheme, currentStatefulSet *appsv1.StatefulSet) error {
 
 	deploymentPlan := &customResource.Spec.DeploymentPlan
 
@@ -397,12 +389,15 @@ func (reconciler *ActiveMQArtemisReconcilerImpl) ProcessDeploymentPlan(customRes
 		currentStatefulSet.Spec.Replicas = &reqestedReplicas
 
 		reconciler.log.V(2).Info("Now sync Message migration", "for cr", customResource.Name)
-		reconciler.syncMessageMigration(customResource, theNamer, client, scheme)
+		if err := reconciler.syncMessageMigration(customResource, theNamer, client); err != nil {
+			return err
+		}
 	}
 
 	if customResource.Spec.DeploymentPlan.PodDisruptionBudget != nil {
 		reconciler.applyPodDisruptionBudget(customResource)
 	}
+	return nil
 }
 
 func (reconciler *ActiveMQArtemisReconcilerImpl) controllerManagedScaledownViaConditions(customResource *brokerv1beta1.ActiveMQArtemis, currentStatefulSet *appsv1.StatefulSet, reqestedReplicas int32, client rtclient.Client) {
@@ -632,42 +627,7 @@ func (reconciler *ActiveMQArtemisReconcilerImpl) appendSystemPropertiesForConsol
 	environments.CreateOrAppend(currentSS.Spec.Template.Spec.Containers, &consoleProps)
 }
 
-func (reconciler *ActiveMQArtemisReconcilerImpl) syncMessageMigration(customResource *brokerv1beta1.ActiveMQArtemis, namer common.Namers, client rtclient.Client, scheme *runtime.Scheme) {
-
-	var err error = nil
-	var retrieveError error = nil
-
-	namespacedName := types.NamespacedName{
-		Name:      customResource.Name,
-		Namespace: customResource.Namespace,
-	}
-
-	ssNames := make(map[string]string)
-	ssNames["CRNAMESPACE"] = customResource.Namespace
-	ssNames["CRNAME"] = customResource.Name
-	ssNames["HEADLESSSVCNAMEVALUE"] = namer.SvcHeadlessNameBuilder.Name()
-	ssNames["PINGSVCNAMEVALUE"] = namer.SvcPingNameBuilder.Name()
-	ssNames["SERVICE_ACCOUNT"] = os.Getenv("SERVICE_ACCOUNT")
-	ssNames["SERVICE_ACCOUNT_NAME"] = os.Getenv("SERVICE_ACCOUNT")
-	ssNames["AMQ_CREDENTIALS_SECRET_NAME"] = namer.SecretsCredentialsNameBuilder.Name()
-
-	scaledown := &brokerv1beta1.ActiveMQArtemisScaledown{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "v1",
-			Kind:       "ActiveMQArtemisScaledown",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Labels:      namer.LabelBuilder.Labels(),
-			Name:        customResource.Name,
-			Namespace:   customResource.Namespace,
-			Annotations: ssNames,
-		},
-		Spec: brokerv1beta1.ActiveMQArtemisScaledownSpec{
-			LocalOnly: isLocalOnly(),
-			Resources: customResource.Spec.DeploymentPlan.Resources,
-		},
-		Status: brokerv1beta1.ActiveMQArtemisScaledownStatus{},
-	}
+func (reconciler *ActiveMQArtemisReconcilerImpl) syncMessageMigration(customResource *brokerv1beta1.ActiveMQArtemis, namer common.Namers, client rtclient.Client) error {
 
 	if nil == customResource.Spec.DeploymentPlan.MessageMigration {
 		customResource.Spec.DeploymentPlan.MessageMigration = &defaultMessageMigration
@@ -678,31 +638,72 @@ func (reconciler *ActiveMQArtemisReconcilerImpl) syncMessageMigration(customReso
 	if *customResource.Spec.DeploymentPlan.MessageMigration && clustered {
 		if !customResource.Spec.DeploymentPlan.PersistenceEnabled {
 			reconciler.log.V(2).Info("Won't set up scaledown for non persistent deployment")
-			return
+			return nil
 		}
-		reconciler.log.V(2).Info("we need scaledown for this cr", "crName", customResource.Name, "scheme", scheme)
-		if err = resources.Retrieve(namespacedName, client, scaledown); err != nil {
-			// err means not found so create
-			reconciler.log.V(2).Info("Creating builtin drainer CR ", "scaledown", scaledown)
-			if retrieveError = resources.Create(customResource, client, scheme, scaledown); retrieveError == nil {
-				reconciler.log.V(2).Info("drainer created successfully", "drainer", scaledown)
-			} else {
-				reconciler.log.Error(retrieveError, "we have error retrieving drainer", "drainer", scaledown, "scheme", scheme)
-			}
+
+		ssNamespacedName := types.NamespacedName{
+			Namespace: customResource.Namespace,
+			Name:      namer.SsNameBuilder.Name(),
 		}
+
+		var currentStatefulSet *appsv1.StatefulSet
+		obj := reconciler.cloneOfDeployed(reflect.TypeOf(appsv1.StatefulSet{}), ssNamespacedName.Name)
+		if obj != nil {
+			currentStatefulSet = obj.(*appsv1.StatefulSet)
+		}
+		if currentStatefulSet == nil {
+			reconciler.log.V(2).Info("Won't set up scaledown, ss not yet deployed")
+			return nil
+		}
+		reconciler.log.V(2).Info("we need scaledown for this cr", "crName", customResource.Name)
+
+		ssNames := map[string]string{
+			"CRNAMESPACE":                 customResource.Namespace,
+			"CRNAME":                      customResource.Name,
+			"HEADLESSSVCNAMEVALUE":        namer.SvcHeadlessNameBuilder.Name(),
+			"PINGSVCNAMEVALUE":            namer.SvcPingNameBuilder.Name(),
+			"AMQ_CREDENTIALS_SECRET_NAME": namer.SecretsCredentialsNameBuilder.Name(),
+		}
+
+		gvks, _, _ := reconciler.scheme.ObjectKinds(customResource)
+		ownerRef := metav1.NewControllerRef(customResource, gvks[0])
+
+		drainController := draincontroller.Controller{}
+		return drainController.ProcessStatefulSet(currentStatefulSet, client, reconciler.log, ssNames, ownerRef, customResource.Spec.DeploymentPlan.Resources)
 	} else {
-		if err = resources.Retrieve(namespacedName, client, scaledown); err == nil {
-			//	ReleaseController(customResource.Name)
-			// err means not found so delete
-			resources.Delete(client, scaledown)
+		reconciler.cleanupDrainPods(customResource, namer, client)
+	}
+	return nil
+}
+
+func (reconciler *ActiveMQArtemisReconcilerImpl) cleanupDrainPods(customResource *brokerv1beta1.ActiveMQArtemis, namer common.Namers, client rtclient.Client) {
+	ssName := namer.SsNameBuilder.Name()
+	podList := &corev1.PodList{}
+	if err := client.List(context.TODO(), podList,
+		rtclient.InNamespace(customResource.Namespace),
+		rtclient.HasLabels{draincontroller.LabelDrainPod}); err != nil {
+		reconciler.log.V(2).Info("Error listing drain pods", "error", err)
+		return
+	}
+
+	for i := range podList.Items {
+		pod := &podList.Items[i]
+		if pod.Annotations[draincontroller.AnnotationStatefulSet] == ssName && isOwnedBy(pod, customResource) {
+			reconciler.log.V(1).Info("Deleting drain pod, message migration disabled", "pod", pod.Name)
+			if err := client.Delete(context.TODO(), pod); err != nil {
+				reconciler.log.Error(err, "Error deleting drain pod", "pod", pod.Name)
+			}
 		}
 	}
 }
 
-func isLocalOnly() bool {
-	oprNamespace := os.Getenv("OPERATOR_NAMESPACE")
-	watchNamespace := os.Getenv("OPERATOR_WATCH_NAMESPACE")
-	return oprNamespace == watchNamespace
+func isOwnedBy(pod *corev1.Pod, owner *brokerv1beta1.ActiveMQArtemis) bool {
+	for _, ref := range pod.OwnerReferences {
+		if ref.UID == owner.UID {
+			return true
+		}
+	}
+	return false
 }
 
 func (reconciler *ActiveMQArtemisReconcilerImpl) sourceEnvVarFromSecret(customResource *brokerv1beta1.ActiveMQArtemis, namer common.Namers, currentStatefulSet *appsv1.StatefulSet, envVars *map[string]ValueInfo, secretName string, client rtclient.Client) {
