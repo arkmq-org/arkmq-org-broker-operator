@@ -5,6 +5,27 @@
 This is a Kubernetes operator for Apache Artemis, written in Go using
 the controller-runtime framework.
 
+## Commit Messages
+
+End every git commit message with the trailer:
+
+```
+Assisted-by: <short agent name>
+```
+
+For example: `Assisted-by: Claude`. Do **not** use `Co-Authored-By` or any other attribution trailer.
+
+## Unit Tests
+
+The Ginkgo test suite tags pure-unit specs with `Label(unitLabel)`.
+Run them without a cluster via:
+
+```bash
+go test ./controllers/ --ginkgo.label-filter=unit
+```
+
+Always run this after changes to controller code.
+
 ## When Writing Code
 
 Follow the `AI_documentation/contribution_guide.md`

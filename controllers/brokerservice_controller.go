@@ -330,10 +330,7 @@ func (reconciler *BrokerServiceInstanceReconciler) processMonitoring() {
 		return
 	}
 
-	var existing *monitoringv1.ServiceMonitor
-	if obj := reconciler.CloneOfDeployed(reflect.TypeOf(monitoringv1.ServiceMonitor{}), monitoring.WiringName(instance.Name)); obj != nil {
-		existing = obj.(*monitoringv1.ServiceMonitor)
-	}
+	existing := CloneOfDeployedAs[monitoringv1.ServiceMonitor](reconciler.ReconcilerLoop, monitoring.WiringName(instance.Name))
 
 	reconciler.TrackDesired(monitoring.BuildServiceMonitor(monitoring.ScrapeTarget{
 		Owner: instance,
@@ -365,11 +362,8 @@ func (reconciler *BrokerServiceInstanceReconciler) processSpec() (err error) {
 
 func (reconciler *BrokerServiceInstanceReconciler) processBroker() (appPorts []int32, err error) {
 
-	var desired *broker.Broker
-	obj := reconciler.CloneOfDeployed(reflect.TypeOf(broker.Broker{}), reconciler.brokerCRName())
-	if obj != nil {
-		desired = obj.(*broker.Broker)
-	} else {
+	desired := CloneOfDeployedAs[broker.Broker](reconciler.ReconcilerLoop, reconciler.brokerCRName())
+	if desired == nil {
 		desired = common.GenerateBroker(reconciler.brokerCRName(), reconciler.instance.Namespace)
 	}
 	desired.Labels = map[string]string{
@@ -430,12 +424,8 @@ func (reconciler *BrokerServiceInstanceReconciler) processAppSecrets(operandCert
 		Name:      reconciler.appPropertiesSecretName(),
 	}
 
-	var desired *corev1.Secret
-
-	deployedSecret := reconciler.CloneOfDeployed(reflect.TypeOf(corev1.Secret{}), resourceName.Name)
-	if deployedSecret != nil {
-		desired = deployedSecret.(*corev1.Secret)
-	} else {
+	desired := CloneOfDeployedAs[corev1.Secret](reconciler.ReconcilerLoop, resourceName.Name)
+	if desired == nil {
 		desired = secrets.NewSecret(resourceName, nil, reconciler.dependentLabels())
 	}
 	reconciler.ensureDependentLabels(desired)
@@ -712,9 +702,8 @@ func (reconciler *BrokerServiceInstanceReconciler) processStatus(reconcilerError
 			ObservedGeneration: generation,
 		}
 
-		obj := reconciler.CloneOfDeployed(reflect.TypeOf(broker.Broker{}), reconciler.brokerCRName())
-		if obj != nil {
-			deployed := obj.(*broker.Broker)
+		deployed := CloneOfDeployedAs[broker.Broker](reconciler.ReconcilerLoop, reconciler.brokerCRName())
+		if deployed != nil {
 			brokerDeployed := meta.FindStatusCondition(deployed.Status.Conditions, broker.DeployedConditionType)
 			if brokerDeployed != nil && brokerDeployed.Status == metav1.ConditionTrue {
 				deployedCondition.Status = metav1.ConditionTrue
@@ -769,12 +758,8 @@ func isAppUnbinding(app *broker.BrokerApp) bool {
 
 func (reconciler *BrokerServiceInstanceReconciler) processService(appPorts []int32) error {
 
-	var desired *corev1.Service
-
-	obj := reconciler.CloneOfDeployed(reflect.TypeOf(corev1.Service{}), reconciler.instance.Name)
-	if obj != nil {
-		desired = obj.(*corev1.Service)
-	} else {
+	desired := CloneOfDeployedAs[corev1.Service](reconciler.ReconcilerLoop, reconciler.instance.Name)
+	if desired == nil {
 		desired = &corev1.Service{
 			TypeMeta: metav1.TypeMeta{
 				APIVersion: "v1",
@@ -1628,10 +1613,8 @@ func (reconciler *BrokerServiceInstanceReconciler) processControlPlaneSecret(bro
 		return nil, err
 	}
 
-	var desired *corev1.Secret
-	obj := reconciler.CloneOfDeployed(reflect.TypeOf(corev1.Secret{}), resourceName.Name)
-	if obj != nil {
-		desired = obj.(*corev1.Secret)
+	desired := CloneOfDeployedAs[corev1.Secret](reconciler.ReconcilerLoop, resourceName.Name)
+	if desired != nil {
 		desired.Data = data
 	} else {
 		desired = secrets.NewSecret(resourceName, data, reconciler.dependentLabels())

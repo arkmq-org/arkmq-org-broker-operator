@@ -229,12 +229,8 @@ func (reconciler BrokerAppInstanceReconciler) processBindingSecret() error {
 		Name:      BindingsSecretName(reconciler.instance.Name),
 	}
 
-	var desired *corev1.Secret
-
-	obj := reconciler.CloneOfDeployed(reflect.TypeOf(corev1.Secret{}), bindingSecretNsName.Name)
-	if obj != nil {
-		desired = obj.(*corev1.Secret)
-	} else {
+	desired := CloneOfDeployedAs[corev1.Secret](reconciler.ReconcilerLoop, bindingSecretNsName.Name)
+	if desired == nil {
 		desired = secrets.NewSecret(bindingSecretNsName, nil, nil)
 	}
 

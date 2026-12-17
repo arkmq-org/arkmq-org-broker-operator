@@ -76,6 +76,14 @@ func (reconciler *ReconcilerLoop) CloneOfDeployed(kind reflect.Type, name string
 	}
 	return nil
 }
+
+func CloneOfDeployedAs[T any](reconciler *ReconcilerLoop, name string) *T {
+	obj := reconciler.CloneOfDeployed(reflect.TypeFor[T](), name)
+	if obj != nil {
+		return any(obj).(*T)
+	}
+	return nil
+}
 func (reconciler *ReconcilerLoop) GetFromDeployed(kind reflect.Type, name string) client.Object {
 	for _, obj := range reconciler.deployed[kind] {
 		if obj.GetName() == name {
