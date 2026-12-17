@@ -27,7 +27,9 @@ import (
 	. "github.com/onsi/gomega"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
 	brokerv1beta1 "github.com/arkmq-org/activemq-artemis-operator/v2/api/v1beta1"
@@ -49,9 +51,6 @@ var _ = Describe("Scale down controller", func() {
 	Context("Scale down test", func() {
 		It("deploy plan 2 clustered", Label("basic-scaledown-check"), func() {
 
-			// note: we force a non local scaledown cr to exercise creds generation
-			// hense only valid with DEPLOY_OPERATOR = false
-			// 	see suite_test.go: os.Setenv("OPERATOR_WATCH_NAMESPACE", "SomeValueToCauesEqualitytoFailInIsLocalSoDrainControllerSortsCreds")
 			if os.Getenv("USE_EXISTING_CLUSTER") == "true" {
 
 				brokerName := NextSpecResourceName()
@@ -292,5 +291,110 @@ var _ = Describe("Scale down controller", func() {
 
 			Expect(k8sClient.Delete(ctx, createdCrd)).Should(Succeed())
 		}
+	})
+
+	It("deploy plan 2 non-local scaledown", Label("non-local-scaledown-check"), func() {
+
+		// CR is in otherNamespace to exercise drain SA creation in a different namespace
+		if os.Getenv("USE_EXISTING_CLUSTER") == "true" {
+
+			ctx := context.Background()
+
+			By("ensuring other namespace exists")
+			otherNS := &corev1.Namespace{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: otherNamespace,
+				},
+			}
+			if err := k8sClient.Create(ctx, otherNS); err != nil {
+				Expect(errors.IsAlreadyExists(err) || errors.IsConflict(err)).To(BeTrue())
+			}
+
+			brokerName := NextSpecResourceName()
+
+			brokerCrd := generateOriginalArtemisSpec(otherNamespace, brokerName)
+
+			booleanTrue := true
+			brokerCrd.Spec.DeploymentPlan.Clustered = &booleanTrue
+			brokerCrd.Spec.DeploymentPlan.Size = common.Int32ToPtr(2)
+			brokerCrd.Spec.DeploymentPlan.PersistenceEnabled = true
+			Expect(k8sClient.Create(ctx, brokerCrd)).Should(Succeed())
+
+			createdBrokerCrd := &brokerv1beta1.ActiveMQArtemis{}
+			By("verifying two ready")
+			Eventually(func(g Gomega) {
+
+				getPersistedVersionedCrd(brokerCrd.ObjectMeta.Name, otherNamespace, createdBrokerCrd)
+				if verbose {
+					fmt.Printf("\nSTATUS:%v\n", createdBrokerCrd.Status)
+				}
+
+				By("Check ready status")
+				g.Expect(len(createdBrokerCrd.Status.PodStatus.Ready)).Should(BeEquivalentTo(2))
+				g.Expect(meta.IsStatusConditionTrue(createdBrokerCrd.Status.Conditions, brokerv1beta1.DeployedConditionType)).Should(BeTrue())
+				g.Expect(meta.IsStatusConditionTrue(createdBrokerCrd.Status.Conditions, brokerv1beta1.ReadyConditionType)).Should(BeTrue())
+
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
+			podWithOrdinal0 := namer.CrToSS(brokerName) + "-0"
+			podWithOrdinal1 := namer.CrToSS(brokerName) + "-1"
+
+			By("Sending a message to 1")
+			Eventually(func(g Gomega) {
+
+				sendCmd := []string{"amq-broker/bin/artemis", "producer", "--user", "Jay", "--password", "activemq", "--url", "tcp://" + podWithOrdinal1 + ":61616", "--message-count", "1", "--destination", "queue://DLQ", "--verbose"}
+				content, err := RunCommandInPodWithNamespace(podWithOrdinal1, otherNamespace, brokerName+"-container", sendCmd)
+				g.Expect(err).To(BeNil())
+				g.Expect(*content).Should(ContainSubstring("Produced: 1 messages"))
+
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
+			By("Scaling down to ss-0")
+			Eventually(func(g Gomega) {
+
+				getPersistedVersionedCrd(brokerCrd.ObjectMeta.Name, otherNamespace, createdBrokerCrd)
+				createdBrokerCrd.Spec.DeploymentPlan.Size = common.Int32ToPtr(1)
+				g.Expect(k8sClient.Update(ctx, createdBrokerCrd)).Should(Succeed())
+
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
+			By("Checking ready 1")
+			Eventually(func(g Gomega) {
+				getPersistedVersionedCrd(brokerCrd.ObjectMeta.Name, otherNamespace, createdBrokerCrd)
+				g.Expect(len(createdBrokerCrd.Status.PodStatus.Ready)).Should(BeEquivalentTo(1))
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
+			By("checking scale down to 0 complete, message migrated")
+			Eventually(func(g Gomega) {
+
+				By("Checking message count on broker 0")
+				curlUrl := "http://" + podWithOrdinal0 + ":8161/console/jolokia/read/org.apache.activemq.artemis:broker=%22amq-broker%22,component=addresses,address=%22DLQ%22,subcomponent=queues,routing-type=%22anycast%22,queue=%22DLQ%22/MessageCount"
+				curlCmd := []string{"curl", "-s", "-H", "Origin: http://localhost:8161", "-u", "user:password", curlUrl}
+				result, err := RunCommandInPodWithNamespace(podWithOrdinal0, otherNamespace, brokerName+"-container", curlCmd)
+				g.Expect(err).To(BeNil())
+				g.Expect(*result).To(ContainSubstring("\"value\":1"))
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
+			By("Receiving a message from 0")
+			Eventually(func(g Gomega) {
+
+				rcvCmd := []string{"amq-broker/bin/artemis", "consumer", "--user", "Jay", "--password", "activemq", "--url", "tcp://" + podWithOrdinal0 + ":61616", "--message-count", "1", "--destination", "queue://DLQ", "--receive-timeout", "10000", "--break-on-null", "--verbose"}
+				content, err := RunCommandInPodWithNamespace(podWithOrdinal0, otherNamespace, brokerName+"-container", rcvCmd)
+				g.Expect(err).To(BeNil())
+				g.Expect(*content).Should(ContainSubstring("JMS Message ID:"))
+
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
+			drainPod := &corev1.Pod{}
+			drainPodKey := types.NamespacedName{Name: podWithOrdinal1, Namespace: otherNamespace}
+			By("verifying drain pod gone")
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, drainPodKey, drainPod)).ShouldNot(Succeed())
+				By("drain pod gone")
+			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
+
+			Expect(k8sClient.Delete(ctx, createdBrokerCrd)).Should(Succeed())
+		}
+
 	})
 })

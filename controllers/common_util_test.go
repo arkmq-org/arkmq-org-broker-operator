@@ -1131,7 +1131,9 @@ func (m *NillCluster) GetCache() cache.Cache {
 	return nil
 }
 func (m *NillCluster) GetScheme() *runtime.Scheme {
-	return nil
+	s := runtime.NewScheme()
+	brokerv1beta1.AddToScheme(s)
+	return s
 }
 func (m *NillCluster) GetClient() client.Client {
 	return nil
