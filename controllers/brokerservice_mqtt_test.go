@@ -159,7 +159,7 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 				candidate.Spec.CommonName = app.Name
 				candidate.Spec.Subject.Organizations = nil
 				candidate.Spec.Subject.OrganizationalUnits = []string{defaultNamespace}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -225,30 +225,28 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 				fmt.Printf("Received message: '%s' from topic: %s\n", p.Payload, p.Topic)
 			})
 
-			var subscriber *autopaho.ConnectionManager
-			Eventually(func(g Gomega) {
-				conn, connErr := autopaho.NewConnection(ctx, autopaho.ClientConfig{
-					ServerUrls: []*url.URL{serverURL},
-					TlsCfg:     tlsConfig,
-					KeepAlive:  30,
-					ClientConfig: paho.ClientConfig{
-						ClientID: "my-client",
-						Router:   subRouter,
-					},
-				})
-				g.Expect(connErr).Should(BeNil())
+			subscriber, err := autopaho.NewConnection(ctx, autopaho.ClientConfig{
+				ServerUrls: []*url.URL{serverURL},
+				TlsCfg:     tlsConfig,
+				KeepAlive:  30,
+				ClientConfig: paho.ClientConfig{
+					ClientID: "my-client",
+					Router:   subRouter,
+				},
+			})
+			Expect(err).Should(BeNil())
 
+			Eventually(func(g Gomega) {
 				connCtx, connCancel := context.WithTimeout(ctx, 10*time.Second)
 				defer connCancel()
-				g.Expect(conn.AwaitConnection(connCtx)).Should(Succeed())
+				g.Expect(subscriber.AwaitConnection(connCtx)).Should(Succeed())
 
-				_, subErr := conn.Subscribe(ctx, &paho.Subscribe{
+				_, subErr := subscriber.Subscribe(ctx, &paho.Subscribe{
 					Subscriptions: []paho.SubscribeOptions{
 						{Topic: "mytopic", QoS: 1},
 					},
 				})
 				g.Expect(subErr).Should(BeNil())
-				subscriber = conn
 			}, existingClusterTimeout, existingClusterInterval).Should(Succeed())
 
 			By("setting up publisher connection - expect publish to fail")
@@ -462,7 +460,7 @@ var _ = Describe("broker-service mqtt", Label("bsvc"), func() {
 					candidate.Spec.CommonName = app.Name
 					candidate.Spec.Subject.Organizations = nil
 					candidate.Spec.Subject.OrganizationalUnits = []string{app.Namespace}
-					candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+					candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 						Name: caIssuer.Name,
 						Kind: "ClusterIssuer",
 					}

@@ -133,7 +133,7 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 					candidate.Spec.CommonName = appName
 					candidate.Spec.Subject.Organizations = nil
 					candidate.Spec.Subject.OrganizationalUnits = []string{defaultNamespace}
-					candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+					candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 						Name: caIssuer.Name,
 						Kind: "ClusterIssuer",
 					}
@@ -265,7 +265,7 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 				candidate.Spec.CommonName = appName
 				candidate.Spec.Subject.Organizations = nil
 				candidate.Spec.Subject.OrganizationalUnits = []string{defaultNamespace}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -371,7 +371,7 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 				candidate.Spec.CommonName = app1Name
 				candidate.Spec.Subject.Organizations = nil
 				candidate.Spec.Subject.OrganizationalUnits = []string{defaultNamespace}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -407,7 +407,7 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 				candidate.Spec.CommonName = app2Name
 				candidate.Spec.Subject.Organizations = nil
 				candidate.Spec.Subject.OrganizationalUnits = []string{defaultNamespace}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -513,7 +513,7 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 				candidate.Spec.CommonName = appName
 				candidate.Spec.Subject.Organizations = nil
 				candidate.Spec.Subject.OrganizationalUnits = []string{defaultNamespace}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -637,7 +637,7 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 				candidate.Spec.CommonName = app.Name
 				candidate.Spec.Subject.Organizations = nil
 				candidate.Spec.Subject.OrganizationalUnits = []string{defaultNamespace}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -759,7 +759,7 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 				candidate.Spec.CommonName = app1Name
 				candidate.Spec.Subject.Organizations = nil
 				candidate.Spec.Subject.OrganizationalUnits = []string{defaultNamespace}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -820,7 +820,7 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 				candidate.Spec.CommonName = app2Name
 				candidate.Spec.Subject.Organizations = nil
 				candidate.Spec.Subject.OrganizationalUnits = []string{defaultNamespace}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -949,7 +949,7 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 				candidate.Spec.CommonName = app1Name
 				candidate.Spec.Subject.Organizations = nil
 				candidate.Spec.Subject.OrganizationalUnits = []string{defaultNamespace}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -1011,7 +1011,7 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 				candidate.Spec.CommonName = app2Name
 				candidate.Spec.Subject.Organizations = nil
 				candidate.Spec.Subject.OrganizationalUnits = []string{defaultNamespace}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -1046,7 +1046,7 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 				candidate.Spec.CommonName = app3Name
 				candidate.Spec.Subject.Organizations = nil
 				candidate.Spec.Subject.OrganizationalUnits = []string{defaultNamespace}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -1167,7 +1167,7 @@ var _ = Describe("broker-service edge cases and concurrent operations", Label("v
 				candidate.Spec.CommonName = appName
 				candidate.Spec.Subject.Organizations = nil
 				candidate.Spec.Subject.OrganizationalUnits = []string{defaultNamespace}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}

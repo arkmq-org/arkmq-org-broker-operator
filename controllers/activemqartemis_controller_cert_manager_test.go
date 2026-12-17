@@ -98,7 +98,7 @@ var _ = Describe("artemis controller with cert manager test", Label("controller-
 				By("installing the cert with pkcs12 option")
 				cert = InstallCert(serverCert, defaultNamespace, func(candidate *cmv1.Certificate) {
 					candidate.Spec.DNSNames = []string{brokerCrNameBase + "0-ss-0"}
-					candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+					candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 						Name: caIssuer.Name,
 						Kind: "ClusterIssuer",
 					}
@@ -206,7 +206,7 @@ var _ = Describe("artemis controller with cert manager test", Label("controller-
 					candidate.Spec.DNSNames = []string{brokerCrNameBase + "0-ss-0", brokerCrNameBase + "1-ss-0", brokerCrNameBase + "2-ss-0",
 						// verifyhost in presence of operator cert and bundle requires a valid cert hostname
 						common.OrdinalFQDNS(brokerCrNameBase+"0", defaultNamespace, 0), common.OrdinalFQDNS(brokerCrNameBase+"1", defaultNamespace, 0)}
-					candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+					candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 						Name: caIssuer.Name,
 						Kind: "ClusterIssuer",
 					}
@@ -310,7 +310,7 @@ var _ = Describe("artemis controller with cert manager test", Label("controller-
 				Spec: cmv1.CertificateSpec{
 					IsCA:       true,
 					SecretName: issuerCertSecretName,
-					IssuerRef:  cmmetav1.ObjectReference{Name: rootIssuerName, Kind: "Issuer"},
+					IssuerRef:  cmmetav1.IssuerReference{Name: rootIssuerName, Kind: "Issuer"},
 					CommonName: "arkmq-org Issuer",
 					DNSNames:   []string{"issuer.arkmq-org.io"},
 					Subject:    &cmv1.X509Subject{Organizations: []string{"arkmq-org"}},
@@ -454,7 +454,7 @@ var _ = Describe("artemis controller with cert manager test", Label("controller-
 				Spec: cmv1.CertificateSpec{
 					IsCA:       true,
 					SecretName: issuerCertSecretName,
-					IssuerRef:  cmmetav1.ObjectReference{Name: rootIssuerName, Kind: "Issuer"},
+					IssuerRef:  cmmetav1.IssuerReference{Name: rootIssuerName, Kind: "Issuer"},
 					CommonName: "arkmq-org Issuer",
 					DNSNames:   []string{"issuer.arkmq-org.io"},
 					Subject:    &cmv1.X509Subject{Organizations: []string{"arkmq-org"}},
@@ -483,7 +483,7 @@ var _ = Describe("artemis controller with cert manager test", Label("controller-
 				ObjectMeta: metav1.ObjectMeta{Name: certName, Namespace: defaultNamespace},
 				Spec: cmv1.CertificateSpec{
 					SecretName: certSecretName,
-					IssuerRef:  cmmetav1.ObjectReference{Name: issuerName, Kind: "Issuer"},
+					IssuerRef:  cmmetav1.IssuerReference{Name: issuerName, Kind: "Issuer"},
 					CommonName: "arkmq-org Broker",
 					DNSNames:   []string{"before.arkmq-org.io"},
 					Subject:    &cmv1.X509Subject{Organizations: []string{"arkmq-org"}},
@@ -602,7 +602,7 @@ var _ = Describe("artemis controller with cert manager test", Label("controller-
 				Spec: cmv1.CertificateSpec{
 					IsCA:       true,
 					SecretName: beforeIssuerCertSecretName,
-					IssuerRef:  cmmetav1.ObjectReference{Name: rootIssuerName, Kind: "ClusterIssuer"},
+					IssuerRef:  cmmetav1.IssuerReference{Name: rootIssuerName, Kind: "ClusterIssuer"},
 					CommonName: "arkmq-org Before Issuer",
 					DNSNames:   []string{"issuer.arkmq-org.io"},
 					Subject:    &cmv1.X509Subject{Organizations: []string{"arkmq-org"}},
@@ -623,7 +623,7 @@ var _ = Describe("artemis controller with cert manager test", Label("controller-
 				Spec: cmv1.CertificateSpec{
 					IsCA:       true,
 					SecretName: afterIssuerCertSecretName,
-					IssuerRef:  cmmetav1.ObjectReference{Name: rootIssuerName, Kind: "ClusterIssuer"},
+					IssuerRef:  cmmetav1.IssuerReference{Name: rootIssuerName, Kind: "ClusterIssuer"},
 					CommonName: "arkmq-org After Issuer",
 					DNSNames:   []string{"issuer.arkmq-org.io"},
 					Subject:    &cmv1.X509Subject{Organizations: []string{"arkmq-org"}},
@@ -673,7 +673,7 @@ var _ = Describe("artemis controller with cert manager test", Label("controller-
 				ObjectMeta: metav1.ObjectMeta{Name: certName, Namespace: defaultNamespace},
 				Spec: cmv1.CertificateSpec{
 					SecretName: certSecretName,
-					IssuerRef:  cmmetav1.ObjectReference{Name: beforeIssuerName, Kind: "ClusterIssuer"},
+					IssuerRef:  cmmetav1.IssuerReference{Name: beforeIssuerName, Kind: "ClusterIssuer"},
 					CommonName: "arkmq-org Broker",
 					DNSNames:   []string{"broker.arkmq-org.io"},
 					Subject:    &cmv1.X509Subject{Organizations: []string{"arkmq-org"}},
@@ -692,10 +692,10 @@ var _ = Describe("artemis controller with cert manager test", Label("controller-
 				ObjectMeta: metav1.ObjectMeta{Name: bundleName},
 				Spec: tm.BundleSpec{
 					Sources: []tm.BundleSource{
-						{Secret: &tm.SourceObjectKeySelector{Name: beforeIssuerCertSecretName, KeySelector: tm.KeySelector{Key: "tls.crt"}}},
-						{Secret: &tm.SourceObjectKeySelector{Name: afterIssuerCertSecretName, KeySelector: tm.KeySelector{Key: "tls.crt"}}},
+						{Secret: &tm.SourceObjectKeySelector{Name: beforeIssuerCertSecretName, Key: "tls.crt"}},
+						{Secret: &tm.SourceObjectKeySelector{Name: afterIssuerCertSecretName, Key: "tls.crt"}},
 					},
-					Target: tm.BundleTarget{Secret: &tm.KeySelector{Key: "root-certs.pem"}},
+					Target: tm.BundleTarget{Secret: &tm.TargetTemplate{Key: "root-certs.pem"}},
 				},
 			}
 			Expect(k8sClient.Create(ctx, &bundle)).Should(Succeed())
@@ -740,7 +740,7 @@ var _ = Describe("artemis controller with cert manager test", Label("controller-
 			By("Updating issuer certificate: " + certName)
 			Eventually(func(g Gomega) {
 				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: certName, Namespace: defaultNamespace}, &cert)).Should(Succeed())
-				cert.Spec.IssuerRef = cmmetav1.ObjectReference{Name: afterIssuerName, Kind: "ClusterIssuer"}
+				cert.Spec.IssuerRef = cmmetav1.IssuerReference{Name: afterIssuerName, Kind: "ClusterIssuer"}
 				g.Expect(k8sClient.Update(ctx, &cert)).Should(Succeed())
 			}, timeout, interval).Should(Succeed())
 
@@ -814,7 +814,7 @@ var _ = Describe("artemis controller with cert manager test", Label("controller-
 				Spec: cmv1.CertificateSpec{
 					IsCA:       true,
 					SecretName: brokerCertSecretName,
-					IssuerRef:  cmmetav1.ObjectReference{Name: selfsignedIssuerName, Kind: "ClusterIssuer"},
+					IssuerRef:  cmmetav1.IssuerReference{Name: selfsignedIssuerName, Kind: "ClusterIssuer"},
 					CommonName: "arkmq-org Broker",
 					DNSNames:   []string{"broker.arkmq-org.io"},
 					Subject:    &cmv1.X509Subject{Organizations: []string{"arkmq-org"}},
@@ -835,7 +835,7 @@ var _ = Describe("artemis controller with cert manager test", Label("controller-
 				Spec: cmv1.CertificateSpec{
 					IsCA:       true,
 					SecretName: clientFooIssuerCertSecretName,
-					IssuerRef:  cmmetav1.ObjectReference{Name: rootIssuerName, Kind: "ClusterIssuer"},
+					IssuerRef:  cmmetav1.IssuerReference{Name: rootIssuerName, Kind: "ClusterIssuer"},
 					CommonName: "arkmq-org Client Foo Issuer",
 					DNSNames:   []string{"client-foo.issuer.arkmq-org.io"},
 					Subject:    &cmv1.X509Subject{Organizations: []string{"arkmq-org"}},
@@ -873,7 +873,7 @@ var _ = Describe("artemis controller with cert manager test", Label("controller-
 				Spec: cmv1.CertificateSpec{
 					IsCA:       true,
 					SecretName: clientBarIssuerCertSecretName,
-					IssuerRef:  cmmetav1.ObjectReference{Name: rootIssuerName, Kind: "ClusterIssuer"},
+					IssuerRef:  cmmetav1.IssuerReference{Name: rootIssuerName, Kind: "ClusterIssuer"},
 					CommonName: "arkmq-org Client Bar Issuer",
 					DNSNames:   []string{"client-bar.issuer.arkmq-org.io"},
 					Subject:    &cmv1.X509Subject{Organizations: []string{"arkmq-org"}},
@@ -911,7 +911,7 @@ var _ = Describe("artemis controller with cert manager test", Label("controller-
 				Spec: cmv1.CertificateSpec{
 					IsCA:       true,
 					SecretName: clientFooCertSecretName,
-					IssuerRef:  cmmetav1.ObjectReference{Name: clientFooIssuerName, Kind: "ClusterIssuer"},
+					IssuerRef:  cmmetav1.IssuerReference{Name: clientFooIssuerName, Kind: "ClusterIssuer"},
 					CommonName: "arkmq-org Client Foo",
 					DNSNames:   []string{"client-foo.arkmq-org.io"},
 					Subject:    &cmv1.X509Subject{Organizations: []string{"arkmq-org"}},
@@ -932,7 +932,7 @@ var _ = Describe("artemis controller with cert manager test", Label("controller-
 				Spec: cmv1.CertificateSpec{
 					IsCA:       true,
 					SecretName: clientBarCertSecretName,
-					IssuerRef:  cmmetav1.ObjectReference{Name: clientBarIssuerName, Kind: "ClusterIssuer"},
+					IssuerRef:  cmmetav1.IssuerReference{Name: clientBarIssuerName, Kind: "ClusterIssuer"},
 					CommonName: "arkmq-org Client Bar",
 					DNSNames:   []string{"client-bar.arkmq-org.io"},
 					Subject:    &cmv1.X509Subject{Organizations: []string{"arkmq-org"}},
@@ -951,10 +951,10 @@ var _ = Describe("artemis controller with cert manager test", Label("controller-
 				ObjectMeta: metav1.ObjectMeta{Name: bundleName},
 				Spec: tm.BundleSpec{
 					Sources: []tm.BundleSource{
-						{Secret: &tm.SourceObjectKeySelector{Name: clientFooIssuerCertSecretName, KeySelector: tm.KeySelector{Key: "tls.crt"}}},
-						{Secret: &tm.SourceObjectKeySelector{Name: clientBarIssuerCertSecretName, KeySelector: tm.KeySelector{Key: "tls.crt"}}},
+						{Secret: &tm.SourceObjectKeySelector{Name: clientFooIssuerCertSecretName, Key: "tls.crt"}},
+						{Secret: &tm.SourceObjectKeySelector{Name: clientBarIssuerCertSecretName, Key: "tls.crt"}},
 					},
-					Target: tm.BundleTarget{Secret: &tm.KeySelector{Key: "root-certs.crt"}},
+					Target: tm.BundleTarget{Secret: &tm.TargetTemplate{Key: "root-certs.crt"}},
 				},
 			}
 			Expect(k8sClient.Create(ctx, &bundle)).Should(Succeed())

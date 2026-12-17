@@ -76,9 +76,9 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/tools/record"
 	"k8s.io/client-go/tools/remotecommand"
+	"sigs.k8s.io/controller-runtime/pkg/recorder"
 )
 
 func NewServiceUnitTestScheme() *runtime.Scheme {
@@ -1125,7 +1125,7 @@ func InstallAppCert(app *brokerv1beta2.BrokerApp) *cmv1.Certificate {
 		candidate.Spec.CommonName = app.Name
 		candidate.Spec.Subject.Organizations = nil
 		candidate.Spec.Subject.OrganizationalUnits = []string{app.Namespace}
-		candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+		candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 			Name: caIssuer.Name,
 			Kind: "ClusterIssuer",
 		}
@@ -1149,7 +1149,7 @@ func EnsureSharedPKI() {
 			candidate.Spec.IsCA = true
 			candidate.Spec.CommonName = "artemis.root.ca"
 			candidate.Spec.SecretName = rootCertSecretName
-			candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+			candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 				Name: rootIssuer.Name,
 				Kind: "ClusterIssuer",
 			}
@@ -1166,7 +1166,7 @@ func EnsureSharedPKI() {
 		InstallCert(common.DefaultOperatorCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
 			candidate.Spec.SecretName = common.DefaultOperatorCertSecretName
 			candidate.Spec.CommonName = common.OperatorName
-			candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+			candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 				Name: caIssuer.Name,
 				Kind: "ClusterIssuer",
 			}
@@ -1175,7 +1175,7 @@ func EnsureSharedPKI() {
 		InstallCert(common.DefaultPrometheusCertSecretName, defaultNamespace, func(candidate *cmv1.Certificate) {
 			candidate.Spec.SecretName = common.DefaultPrometheusCertSecretName
 			candidate.Spec.CommonName = "prometheus"
-			candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+			candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 				Name: caIssuer.Name,
 				Kind: "ClusterIssuer",
 			}
@@ -1198,7 +1198,7 @@ func EnsureSharedOperandPKI(namespace string) {
 		candidate.Spec.SecretName = common.DefaultOperandCertSecretName
 		candidate.Spec.CommonName = "arkmq-org-broker-operand"
 		candidate.Spec.DNSNames = []string{fmt.Sprintf("*.%s.svc.%s", namespace, common.GetClusterDomain())}
-		candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+		candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 			Name: caIssuer.Name,
 			Kind: "ClusterIssuer",
 		}
@@ -1307,14 +1307,12 @@ func InstallCaBundle(bundleName string, sourceSecret string, caFileName string) 
 				{
 					Secret: &tm.SourceObjectKeySelector{
 						Name: sourceSecret,
-						KeySelector: tm.KeySelector{
-							Key: "tls.crt",
-						},
+						Key:  "tls.crt",
 					},
 				},
 			},
 			Target: tm.BundleTarget{
-				Secret: &tm.KeySelector{
+				Secret: &tm.TargetTemplate{
 					Key: caFileName,
 				},
 			},
@@ -1437,7 +1435,7 @@ func (m *NillCluster) GetFieldIndexer() client.FieldIndexer {
 func (m *NillCluster) GetEventRecorderFor(name string) record.EventRecorder {
 	return nil
 }
-func (m *NillCluster) GetEventRecorder(name string) events.EventRecorder {
+func (m *NillCluster) GetEventRecorder(name string) recorder.EventRecorder {
 	return nil
 }
 func (m *NillCluster) GetRESTMapper() meta.RESTMapper {

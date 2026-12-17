@@ -130,7 +130,7 @@ var _ = Describe("broker-service multi-app scenarios", Label("bsvc"), func() {
 				candidate.Spec.CommonName = app1.Name
 				candidate.Spec.Subject.Organizations = nil
 				candidate.Spec.Subject.OrganizationalUnits = []string{defaultNamespace}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -173,7 +173,7 @@ var _ = Describe("broker-service multi-app scenarios", Label("bsvc"), func() {
 				candidate.Spec.CommonName = app2.Name
 				candidate.Spec.Subject.Organizations = nil
 				candidate.Spec.Subject.OrganizationalUnits = []string{defaultNamespace}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -373,7 +373,7 @@ var _ = Describe("broker-service multi-app scenarios", Label("bsvc"), func() {
 				candidate.Spec.CommonName = app.Name
 				candidate.Spec.Subject.Organizations = nil
 				candidate.Spec.Subject.OrganizationalUnits = []string{defaultNamespace}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -521,7 +521,7 @@ var _ = Describe("broker-service multi-app scenarios", Label("bsvc"), func() {
 			InstallCert(app1CertName, defaultNamespace, func(candidate *cmv1.Certificate) {
 				candidate.Spec.SecretName = app1CertName
 				candidate.Spec.CommonName = app1Name
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -599,7 +599,7 @@ var _ = Describe("broker-service multi-app scenarios", Label("bsvc"), func() {
 			InstallCert(app2CertName, otherNamespace, func(candidate *cmv1.Certificate) {
 				candidate.Spec.SecretName = app2CertName
 				candidate.Spec.CommonName = app2Name
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -695,7 +695,7 @@ var _ = Describe("broker-service multi-app scenarios", Label("bsvc"), func() {
 			InstallCert(app3CertName, defaultNamespace, func(candidate *cmv1.Certificate) {
 				candidate.Spec.SecretName = app3CertName
 				candidate.Spec.CommonName = app3Name
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -1074,7 +1074,7 @@ var _ = Describe("broker-service multi-app scenarios", Label("bsvc"), func() {
 				candidate.Spec.CommonName = app.Name
 				candidate.Spec.Subject.Organizations = nil
 				candidate.Spec.Subject.OrganizationalUnits = []string{defaultNamespace}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -1149,7 +1149,7 @@ var _ = Describe("broker-service multi-app scenarios", Label("bsvc"), func() {
 				candidate.Spec.CommonName = app1Name
 				candidate.Spec.Subject.Organizations = nil
 				candidate.Spec.Subject.OrganizationalUnits = []string{defaultNamespace}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -1203,7 +1203,7 @@ var _ = Describe("broker-service multi-app scenarios", Label("bsvc"), func() {
 				candidate.Spec.CommonName = app2Name
 				candidate.Spec.Subject.Organizations = nil
 				candidate.Spec.Subject.OrganizationalUnits = []string{defaultNamespace}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
