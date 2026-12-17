@@ -228,7 +228,7 @@ var _ = Describe("broker-service-poc", Label("bsvc"), func() {
 				candidate.Spec.CommonName = app.Name
 				candidate.Spec.Subject.Organizations = nil
 				candidate.Spec.Subject.OrganizationalUnits = []string{defaultNamespace}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -647,7 +647,7 @@ var _ = Describe("broker-service-poc", Label("bsvc"), func() {
 				candidate.Spec.CommonName = app.Name
 				candidate.Spec.Subject.Organizations = nil
 				candidate.Spec.Subject.OrganizationalUnits = []string{defaultNamespace}
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}

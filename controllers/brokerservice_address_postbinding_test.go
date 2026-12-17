@@ -96,7 +96,7 @@ var _ = Describe("broker-service address post-binding validation", Label("bsvc")
 			InstallCert(ownerCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
 				candidate.Spec.SecretName = ownerCertName
 				candidate.Spec.CommonName = ownerAppName
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -146,7 +146,7 @@ var _ = Describe("broker-service address post-binding validation", Label("bsvc")
 			InstallCert(consumerCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
 				candidate.Spec.SecretName = consumerCertName
 				candidate.Spec.CommonName = consumerAppName
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -350,7 +350,7 @@ var _ = Describe("broker-service address post-binding validation", Label("bsvc")
 			InstallCert(ownerCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
 				candidate.Spec.SecretName = ownerCertName
 				candidate.Spec.CommonName = ownerAppName
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -398,7 +398,7 @@ var _ = Describe("broker-service address post-binding validation", Label("bsvc")
 			InstallCert(consumerCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
 				candidate.Spec.SecretName = consumerCertName
 				candidate.Spec.CommonName = consumerAppName
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -636,7 +636,7 @@ var _ = Describe("broker-service address post-binding validation", Label("bsvc")
 			InstallCert(app1CertName, defaultNamespace, func(candidate *cmv1.Certificate) {
 				candidate.Spec.SecretName = app1CertName
 				candidate.Spec.CommonName = app1Name
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -684,7 +684,7 @@ var _ = Describe("broker-service address post-binding validation", Label("bsvc")
 			InstallCert(app2CertName, defaultNamespace, func(candidate *cmv1.Certificate) {
 				candidate.Spec.SecretName = app2CertName
 				candidate.Spec.CommonName = app2Name
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -925,7 +925,7 @@ var _ = Describe("broker-service address post-binding validation", Label("bsvc")
 			InstallCert(appCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
 				candidate.Spec.SecretName = appCertName
 				candidate.Spec.CommonName = appName
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}

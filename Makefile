@@ -19,7 +19,7 @@ GO_MODULE := github.com/arkmq-org/arkmq-org-broker-operator/v2
 OS := $(shell go env GOOS)
 ARCH := $(shell go env GOARCH)
 OPM_VERSION := v1.55.0
-OPERATOR_SDK_VERSION := v1.42.2
+OPERATOR_SDK_VERSION := v1.42.3
 YQ_VERSION := v4.52.5
 
 HELM_CHART_NAME := $(BUNDLE_PACKAGE)
@@ -311,7 +311,7 @@ GOLANGCI_LINT ?= $(LOCALBIN)/golangci-lint
 
 ## Tool Versions
 KUSTOMIZE_VERSION ?= v3.8.7
-CONTROLLER_TOOLS_VERSION ?= v0.16.5
+CONTROLLER_TOOLS_VERSION ?= v0.23.0
 
 KUSTOMIZE_INSTALL_SCRIPT ?= "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh"
 .PHONY: kustomize
@@ -323,8 +323,7 @@ $(KUSTOMIZE): $(LOCALBIN)
 	fi
 	test -s $(LOCALBIN)/kustomize || { curl -Ss $(KUSTOMIZE_INSTALL_SCRIPT) | bash -s -- $(subst v,,$(KUSTOMIZE_VERSION)) $(LOCALBIN); }
 
-LINT_VERSION ?= v2.11.3
-LINT_INSTALL_SCRIPT ?= "https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh"
+LINT_VERSION ?= v2.16.0
 
 .PHONY: lint lint-install
 
@@ -334,8 +333,7 @@ $(GOLANGCI_LINT): $(LOCALBIN)
 		echo "$(LOCALBIN)/golangci-lint version is not expected $(LINT_VERSION). Removing it before installing."; \
         rm -f $(LOCALBIN)/golangci-lint; \
 	fi
-	echo "curl -Ss ${LINT_INSTALL_SCRIPT} | bash -s -- $(subst v,,$(LINT_VERSION)) $(LOCALBIN);"
-	test -s $(LOCALBIN)/golangci-lint || { curl -Ss ${LINT_INSTALL_SCRIPT} | bash -s -- v$(subst v,,$(LINT_VERSION)) $(LOCALBIN); }	
+	test -s $(LOCALBIN)/golangci-lint || GOTOOLCHAIN=go$(REQUIRED_GO_VERSION) GOBIN=$(LOCALBIN) go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(LINT_VERSION)
 	
 
 lint: lint-install

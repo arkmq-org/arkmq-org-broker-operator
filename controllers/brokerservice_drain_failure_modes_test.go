@@ -1369,7 +1369,7 @@ var _ = Describe("broker-service drain failure modes", Label("verySlow", "failur
 			candidate.Spec.CommonName = consumerName
 			candidate.Spec.Subject.Organizations = nil
 			candidate.Spec.Subject.OrganizationalUnits = []string{otherNamespace}
-			candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+			candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 				Name: caIssuer.Name,
 				Kind: "ClusterIssuer",
 			}

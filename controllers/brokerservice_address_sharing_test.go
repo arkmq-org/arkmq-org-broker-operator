@@ -535,7 +535,7 @@ var _ = Describe("broker-service address sharing scenarios", Label("bsvc"), func
 			InstallCert(ownerCertName, defaultNamespace, func(candidate *cmv1.Certificate) {
 				candidate.Spec.SecretName = ownerCertName
 				candidate.Spec.CommonName = ownerAppName
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}
@@ -581,7 +581,7 @@ var _ = Describe("broker-service address sharing scenarios", Label("bsvc"), func
 			InstallCert(consumerCertName, otherNamespace, func(candidate *cmv1.Certificate) {
 				candidate.Spec.SecretName = consumerCertName
 				candidate.Spec.CommonName = consumerAppName
-				candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+				candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 					Name: caIssuer.Name,
 					Kind: "ClusterIssuer",
 				}

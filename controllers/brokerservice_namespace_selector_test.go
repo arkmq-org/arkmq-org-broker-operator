@@ -120,7 +120,7 @@ var _ = Describe("broker-service namespace-based CEL selection", Label("bsvc"), 
 				InstallCert(appCertName, ns, func(candidate *cmv1.Certificate) {
 					candidate.Spec.SecretName = appCertName
 					candidate.Spec.CommonName = fmt.Sprintf("app-%s", ns)
-					candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+					candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 						Name: caIssuer.Name,
 						Kind: "ClusterIssuer",
 					}
@@ -393,7 +393,7 @@ var _ = Describe("broker-service namespace-based CEL selection", Label("bsvc"), 
 				InstallCert(appCertName, ns, func(candidate *cmv1.Certificate) {
 					candidate.Spec.SecretName = appCertName
 					candidate.Spec.CommonName = fmt.Sprintf("app-%s", ns)
-					candidate.Spec.IssuerRef = cmmetav1.ObjectReference{
+					candidate.Spec.IssuerRef = cmmetav1.IssuerReference{
 						Name: caIssuer.Name,
 						Kind: "ClusterIssuer",
 					}

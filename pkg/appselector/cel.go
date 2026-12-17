@@ -21,8 +21,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/cel-go/cel"
-	celtypes "github.com/google/cel-go/common/types"
+	"cel.dev/cel-go/cel"
+	celtypes "cel.dev/cel-go/common/types"
 	lru "github.com/hashicorp/golang-lru/v2"
 	exprpb "google.golang.org/genproto/googleapis/api/expr/v1alpha1"
 
